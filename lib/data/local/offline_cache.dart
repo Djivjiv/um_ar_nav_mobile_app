@@ -116,7 +116,11 @@ class OfflineCache {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('$_prefix$key');
-    } catch (_) {}
+    } catch (e) {
+      // Ignored on purpose: only old, unused entries are removed, and one
+      // left behind is just a few stale bytes nothing reads.
+      debugPrint('📦 Could not remove "${_logName(key)}": $e');
+    }
   }
 
   /// Every cached entry whose key starts with [keyPrefix].
@@ -130,7 +134,11 @@ class OfflineCache {
         final entry = await get(key);
         if (entry != null) out[key] = entry;
       }
-    } catch (_) {}
+    } catch (e) {
+      // Ignored on purpose: this is only the offline fallback. With nothing
+      // saved, the callers report their own load error to the user.
+      debugPrint('📦 Could not list cached "$keyPrefix": $e');
+    }
     return out;
   }
 }

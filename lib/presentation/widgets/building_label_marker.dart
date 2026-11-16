@@ -4,13 +4,14 @@ import 'package:flutter_map/flutter_map.dart';
 import '../../core/constants/app_colors.dart';
 import '../../data/models/building_model.dart';
 
-/// Google-Maps-style white-haloed text label for a building.
+/// Google-Maps-style white-haloed text label for a building. Only for
+/// buildings with [BuildingModel.hasLocation] — callers filter the rest out.
 class BuildingLabelMarker {
   BuildingLabelMarker._();
 
   static Marker build(BuildingModel building, VoidCallback onTap) {
     return Marker(
-      point: building.location,
+      point: building.location!,
       width: 140,
       height: 40,
       alignment: Alignment.center,
@@ -38,7 +39,7 @@ class BuildingLabelMarker {
   /// Small maroon dot shown for buildings when zoomed out past the label zoom.
   static Marker dot(BuildingModel building, VoidCallback onTap) {
     return Marker(
-      point: building.location,
+      point: building.location!,
       width: 16,
       height: 16,
       child: GestureDetector(

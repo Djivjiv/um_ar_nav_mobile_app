@@ -64,10 +64,8 @@ class FacilityRepository {
         },
       );
       return facilitiesFromCacheEntry(data);
-    } on PostgrestException catch (e) {
-      throw RepositoryException('Could not load facilities: ${e.message}');
-    } catch (_) {
-      throw RepositoryException('Could not load facilities.');
+    } catch (e) {
+      throw RepositoryException.logged('Could not load facilities.', e);
     }
   }
 

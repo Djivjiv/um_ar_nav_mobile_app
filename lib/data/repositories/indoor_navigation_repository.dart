@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/utils/json_utils.dart';
 import '../../core/utils/postgrest_filter.dart';
 import '../../core/utils/ttl_cache.dart';
 import '../local/offline_cache.dart';
@@ -65,10 +66,8 @@ class IndoorNavigationRepository {
       final nodes = activeNodesFromRows(rows);
       _nodeCache.put(floorPlanId, nodes);
       return nodes;
-    } on PostgrestException catch (e) {
-      throw RepositoryException('Could not load indoor map: ${e.message}');
-    } catch (_) {
-      throw RepositoryException(connectionErrorMessage);
+    } catch (e) {
+      throw RepositoryException.logged(connectionErrorMessage, e);
     }
   }
 
@@ -85,18 +84,13 @@ class IndoorNavigationRepository {
         () async => await _client
             .from('indoor_edges')
             .select()
-            .eq('floor_plan_id', floorPlanId)
-            .eq('is_active', true),
+            .eq('floor_plan_id', floorPlanId),
       );
-      final edges = rows
-          .map((e) => IndoorEdgeModel.fromMap(e as Map<String, dynamic>))
-          .toList();
+      final edges = J.activeRows(rows).map(IndoorEdgeModel.fromMap).toList();
       _edgeCache.put(floorPlanId, edges);
       return edges;
-    } on PostgrestException catch (e) {
-      throw RepositoryException('Could not load indoor map: ${e.message}');
-    } catch (_) {
-      throw RepositoryException(connectionErrorMessage);
+    } catch (e) {
+      throw RepositoryException.logged(connectionErrorMessage, e);
     }
   }
 

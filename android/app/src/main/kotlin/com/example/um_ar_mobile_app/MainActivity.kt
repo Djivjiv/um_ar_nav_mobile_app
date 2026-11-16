@@ -28,6 +28,16 @@ class MainActivity : FlutterActivity() {
                 }
             }
     }
+
+    // The camera permission asked for before Unity AR opens.
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        UnityBridge.onRequestPermissionsResult(requestCode)
+    }
 }
 
 /**

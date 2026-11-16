@@ -5,22 +5,25 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/utils/indoor_route_helpers.dart';
 import '../../../data/models/building_model.dart';
+import '../../../data/models/facility_model.dart';
 import '../../../data/models/indoor_node_model.dart';
 import '../../../data/models/room_model.dart';
 import '../../../data/repositories/building_repository.dart';
 import '../../../data/repositories/facility_repository.dart';
 import '../../../data/repositories/indoor_navigation_repository.dart';
 import '../../../data/repositories/room_repository.dart';
+import '../../../domain/services/ar_info_overlay.dart' show accessRestriction;
 
 part 'search_state.dart';
 
-/// Unified search across buildings, rooms and indoor nodes.
+/// Unified search across buildings, rooms, facilities and indoor nodes.
 class SearchCubit extends Cubit<SearchState> {
   final BuildingRepository _buildings;
   final RoomRepository _rooms;
   final IndoorNavigationRepository _indoor;
 
-  /// Used to hide indoor nodes linked to inactive facilities.
+  /// Facility results, and hiding indoor nodes linked to inactive
+  /// facilities.
   final FacilityRepository? _facilities;
 
   Timer? _debounce;
@@ -79,6 +82,13 @@ class SearchCubit extends Cubit<SearchState> {
       final roomHits = await _rooms.searchRooms(query);
       if (_stale(generation)) return;
 
+      // Active rows only; offline, the saved copy. Throws (→ Retry) when
+      // neither is available, like the room search.
+      final facilityRows =
+          await _facilities?.getAllFacilityRows() ?? const [];
+      final facilityHits = matchFacilities(facilityRows, query);
+      if (_stale(generation)) return;
+
       // Hide nodes linked to inactive rooms / facilities. If either list
       // can't be loaded the results still show, with a visible notice.
       String? notice;
@@ -104,6 +114,7 @@ class SearchCubit extends Cubit<SearchState> {
         query: query,
         buildings: buildingHits,
         rooms: roomHits.take(10).toList(),
+        facilities: facilityHits.take(10).toList(),
         indoorNodes: nodeHits.take(10).toList(),
         notice: notice,
       ));
@@ -111,6 +122,51 @@ class SearchCubit extends Cubit<SearchState> {
       if (_stale(generation)) return;
       emit(state.copyWith(status: SearchStatus.error));
     }
+  }
+
+  /// Facility rows (from [FacilityRepository.getAllFacilityRows]: active
+  /// only, with `buildings(id, name)`) that match [query], best first:
+  /// name or room number, then description, then the building's name.
+  /// Within each group, sorted by building, then facility name.
+  ///
+  /// Restricted places are kept, labelled with [accessRestriction] — the
+  /// same wording as the AR card — so nobody is sent there unaware.
+  static List<FacilityHit> matchFacilities(
+      List<Map<String, dynamic>> rows, String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return const [];
+    bool has(Object? v) => (v ?? '').toString().toLowerCase().contains(q);
+
+    final ranked = <(int, FacilityHit)>[];
+    for (final row in rows) {
+      final f = FacilityModel.fromMap(row);
+      final buildingName = (row['buildings'] as Map?)?['name']?.toString();
+      final int rank;
+      if (has(f.roomName) || has(f.roomNumber)) {
+        rank = 0;
+      } else if (f.description.any(has)) {
+        rank = 1;
+      } else if (has(buildingName)) {
+        rank = 2;
+      } else {
+        continue;
+      }
+      ranked.add((
+        rank,
+        FacilityHit(f,
+            buildingName: buildingName,
+            access: accessRestriction(f.accessLevel)),
+      ));
+    }
+    String key(String? s) => (s ?? '').toLowerCase();
+    ranked.sort((a, b) {
+      if (a.$1 != b.$1) return a.$1.compareTo(b.$1);
+      final byBuilding =
+          key(a.$2.buildingName).compareTo(key(b.$2.buildingName));
+      if (byBuilding != 0) return byBuilding;
+      return key(a.$2.facility.roomName).compareTo(key(b.$2.facility.roomName));
+    });
+    return [for (final r in ranked) r.$2];
   }
 
   void clear() {

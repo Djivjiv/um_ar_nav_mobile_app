@@ -48,6 +48,8 @@ class FakeRooms implements RoomRepository {
 
 class FakeFacilities implements FacilityRepository {
   @override
+  Future<List<Map<String, dynamic>>> getAllFacilityRows() async => const [];
+  @override
   Future<Set<int>> inactiveFacilityIds() async => const {};
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);

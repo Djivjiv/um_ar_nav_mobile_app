@@ -121,7 +121,8 @@ class AuthRepository {
       }
 
       final profile = await _handleGoogleProfile(user);
-      // Server-timestamped 8-hour session window.
+      // Starts the 8-hour session window, timed by this phone's clock and
+      // saved on the profile row too (see SessionService).
       await SessionService.saveUserSessionStart(user.id);
       debugPrint('[GoogleSignIn] step 6: profile ready, role='
           '${profile.role ?? "<none>"}');
@@ -243,7 +244,7 @@ class AuthRepository {
         'last_seen': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', user.id);
     } on PostgrestException catch (e) {
-      throw RepositoryException('Could not save your role: ${e.message}');
+      throw RepositoryException.logged(saveRoleFailedMessage, e);
     }
     return getProfile();
   }
@@ -261,12 +262,28 @@ class AuthRepository {
     await prefs.remove(SessionService.loginTimeKey);
     try {
       await _googleSignIn.signOut();
-    } catch (_) {}
+    } catch (e) {
+      // Ignored on purpose: the app session is the Supabase one, ended just
+      // below. A Google sign-out that fails (none open, offline) only means
+      // the account picker may preselect this account next time.
+      debugPrint('[GoogleSignIn] sign-out skipped: $e');
+    }
     await _client.auth.signOut();
   }
 
   // ───────────────────────── Profiles ─────────────────────────
 
+  /// Shown when the profile can't be read (server unreachable and no saved
+  /// copy), so the user isn't silently treated as having no account.
+  static const String profileLoadFailedMessage =
+      "We couldn't check your account. Check your connection and try again.";
+
+  static const String saveRoleFailedMessage =
+      'Could not save your role. Please try again.';
+
+  /// The signed-in user's profile; null when signed out or when the account
+  /// has no profile row. Throws [RepositoryException] with
+  /// [profileLoadFailedMessage] when it can't be read at all.
   Future<UserProfileModel?> getProfile() async {
     final user = _client.auth.currentUser;
     if (user == null) return null;
@@ -283,8 +300,8 @@ class AuthRepository {
       );
       if (row == null) return null;
       return UserProfileModel.fromMap(row);
-    } catch (_) {
-      return null;
+    } catch (e) {
+      throw RepositoryException.logged(profileLoadFailedMessage, e);
     }
   }
 
@@ -293,6 +310,10 @@ class AuthRepository {
       await _client.from('user_profiles').update({
         'last_seen': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', userId);
-    } catch (_) {}
+    } catch (e) {
+      // Ignored on purpose: `last_seen` is a best-effort timestamp for the
+      // admin app. Sign-in already succeeded and nothing here depends on it.
+      debugPrint('last_seen not updated: $e');
+    }
   }
 }

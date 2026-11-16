@@ -42,12 +42,32 @@ class FloorPlanModel {
     this.isActive = true,
   });
 
-  /// Used when a floor carries no usable scale.
+  /// Used when a floor carries no usable scale — the floor is then
+  /// "uncalibrated" ([isCalibrated] false) and its distances are shown as
+  /// "about" ([distanceText]).
   static const double defaultMetersPerPixel = 0.05;
+
+  /// Shown on uncalibrated floors, so users and testers can tell.
+  static const String uncalibratedNotice =
+      'Floor scale not calibrated — distances are approximate';
 
   /// Metres per floor-plan pixel for this floor — see [resolveMetersPerPixel].
   double get effectiveMetersPerPixel => resolveMetersPerPixel(
       metersPerPixel: metersPerPixel, scaleFactor: scaleFactor);
+
+  /// False when this floor has no usable scale and [defaultMetersPerPixel]
+  /// stands in.
+  bool get isCalibrated =>
+      hasUsableScale(metersPerPixel: metersPerPixel, scaleFactor: scaleFactor);
+
+  static bool _usableMetersPerPixel(double? v) =>
+      v != null && v.isFinite && v > 0;
+
+  static bool _usableScaleFactor(double? v) => v != null && v > 0 && v < 0.5;
+
+  /// Whether [resolveMetersPerPixel] finds a real scale, not the default.
+  static bool hasUsableScale({double? metersPerPixel, double? scaleFactor}) =>
+      _usableMetersPerPixel(metersPerPixel) || _usableScaleFactor(scaleFactor);
 
   /// `meters_per_pixel` when positive, else the legacy `scale_factor` when it
   /// looks like a metres-per-pixel value (between 0 and 0.5 — older rows hold
@@ -56,15 +76,15 @@ class FloorPlanModel {
     double? metersPerPixel,
     double? scaleFactor,
   }) {
-    if (metersPerPixel != null &&
-        metersPerPixel.isFinite &&
-        metersPerPixel > 0) {
-      return metersPerPixel;
-    }
-    if (scaleFactor != null && scaleFactor > 0 && scaleFactor < 0.5) {
-      return scaleFactor;
-    }
+    if (_usableMetersPerPixel(metersPerPixel)) return metersPerPixel!;
+    if (_usableScaleFactor(scaleFactor)) return scaleFactor!;
     return defaultMetersPerPixel;
+  }
+
+  /// "12m", or "about 12m" when measured on an uncalibrated floor.
+  static String distanceText(double meters, {required bool calibrated}) {
+    final m = '${meters.toStringAsFixed(0)}m';
+    return calibrated ? m : 'about $m';
   }
 
   /// [resolveMetersPerPixel] for a raw `building_floors` row. Absent columns

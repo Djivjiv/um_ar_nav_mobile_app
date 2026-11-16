@@ -26,7 +26,7 @@ class FakeUnity implements UnityBridgeService {
   int starts = 0;
   int stops = 0;
 
-  void send(Map<String, dynamic> event) => controller.add(event);
+  void emit(Map<String, dynamic> event) => controller.add(event);
 
   @override
   Stream<Map<String, dynamic>> get events => controller.stream;
@@ -137,7 +137,7 @@ void main() {
   }
 
   Future<void> arrive(WidgetTester tester, FakeUnity unity) async {
-    unity.send({'event': 'arrived', 'destination': 'Library'});
+    unity.emit({'event': 'arrived', 'destination': 'Library'});
     await tester.pumpAndSettle();
   }
 

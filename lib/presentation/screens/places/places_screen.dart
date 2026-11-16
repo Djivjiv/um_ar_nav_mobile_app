@@ -10,6 +10,7 @@ import '../../../data/models/building_model.dart';
 import '../../../data/models/facility_model.dart';
 import '../../../data/repositories/building_repository.dart';
 import '../../../data/repositories/facility_repository.dart';
+import '../../widgets/location_not_set_note.dart';
 import 'facility_detail_page.dart';
 
 enum _Status { loading, loaded, error }
@@ -119,6 +120,7 @@ class _PlacesScreenState extends State<PlacesScreen> {
   }
 
   void _navigateToBuilding(BuildingModel b) {
+    if (!b.hasLocation) return;
     NavigationPreference.setDestination({
       'id': b.id.toString(),
       'name': b.name,
@@ -463,18 +465,27 @@ class _BuildingCard extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerRight,
-                child: ElevatedButton(
-                  onPressed: onNavigate,
-                  style: ElevatedButton.styleFrom(
-                    minimumSize: const Size(0, 36),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (!building.hasLocation)
+                    const Expanded(
+                      child: Text(locationNotSetMessage,
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary)),
+                    ),
+                  ElevatedButton(
+                    onPressed: building.hasLocation ? onNavigate : null,
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(0, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10)),
+                    ),
+                    child: const Text('Navigate'),
                   ),
-                  child: const Text('Navigate'),
-                ),
+                ],
               ),
             ],
           ),

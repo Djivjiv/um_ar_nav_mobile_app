@@ -40,10 +40,8 @@ class RoomRepository {
             .order('floor'),
       );
       return J.activeRows(rows).map(RoomModel.fromMap).toList();
-    } on PostgrestException catch (e) {
-      throw RepositoryException('Could not load rooms: ${e.message}');
-    } catch (_) {
-      throw RepositoryException('Could not load rooms.');
+    } catch (e) {
+      throw RepositoryException.logged('Could not load rooms.', e);
     }
   }
 

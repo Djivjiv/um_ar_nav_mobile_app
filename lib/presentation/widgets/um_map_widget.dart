@@ -116,8 +116,10 @@ class _UmMapWidgetState extends State<UmMapWidget> {
 
     // Buildings render only as Google-Maps-style text labels (when zoomed in
     // enough). No dot markers — the campus map never shows node/point dots.
+    // Buildings without a position have no pin.
     final buildingMarkers = showText
         ? widget.buildings
+            .where((b) => b.hasLocation)
             .map((b) => BuildingLabelMarker.build(
                   b,
                   () => widget.onBuildingTap?.call(b),

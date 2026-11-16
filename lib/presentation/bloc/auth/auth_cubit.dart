@@ -30,7 +30,16 @@ class AuthCubit extends Cubit<AuthState> {
       emit(const AuthUnauthenticated());
       return false;
     }
-    final profile = await _repo.getProfile();
+    final UserProfileModel? profile;
+    try {
+      profile = await _repo.getProfile();
+    } on RepositoryException catch (e) {
+      // The account couldn't be checked (server unreachable, nothing saved).
+      // The session is kept so the next launch can try again; the login
+      // screen shows why the user is there.
+      emit(AuthError(e.message));
+      return false;
+    }
     if (profile == null) {
       await _repo.signOut();
       emit(const AuthUnauthenticated());
@@ -66,16 +75,26 @@ class AuthCubit extends Cubit<AuthState> {
   /// Reads the profile again: "Check again" on the pending screen, and each
   /// return to the app, so a decision by an admin takes effect without a new
   /// sign-in. Without a profile (signed out, nothing cached) nothing changes.
-  Future<void> recheckAccess() async {
+  /// False when the profile couldn't be read, so "Check again" can say so;
+  /// the state is left as it was.
+  Future<bool> recheckAccess() async {
     final current = state;
-    if (current is! AuthAuthenticated && current is! AuthAccountBlocked) return;
-    final profile = await _repo.getProfile();
-    if (profile == null) return;
+    if (current is! AuthAuthenticated && current is! AuthAccountBlocked) {
+      return true;
+    }
+    final UserProfileModel? profile;
+    try {
+      profile = await _repo.getProfile();
+    } on RepositoryException {
+      return false;
+    }
+    if (profile == null) return true;
     if (current is AuthAuthenticated &&
         profile.access == AccountAccess.allowed) {
-      return;
+      return true;
     }
     await _emitForProfile(profile);
+    return true;
   }
 
   Future<void> signInWithGoogle() async {
@@ -103,7 +122,7 @@ class AuthCubit extends Cubit<AuthState> {
   Future<void> selectRole(String role) async {
     final current = state;
     if (current is! AuthNeedsRoleSelection || current.saving) return;
-    const failed = 'Could not save your role. Please try again.';
+    const failed = AuthRepository.saveRoleFailedMessage;
     emit(AuthNeedsRoleSelection(current.user, saving: true));
     try {
       final profile = await _repo.updateRole(role);

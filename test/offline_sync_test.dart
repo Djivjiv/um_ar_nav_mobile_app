@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -107,6 +108,10 @@ void main() {
   late PendingWriteQueue queue;
   late bool reachable;
   late OfflineSync sync;
+  late OfflineCache cache;
+
+  /// Rows the server returns per table; any other table is empty.
+  late Map<String, List<Map<String, dynamic>>> tables;
 
   setUpAll(() {
     // start() needs the binding, which blocks HTTP unless told otherwise.
@@ -116,12 +121,15 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    // Every table is empty, which is all the warm-up needs from the server.
+    // Every table is empty unless a test fills [tables], which is all the
+    // warm-up needs from the server.
+    tables = {};
     rest = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     rest.listen((request) async {
+      final rows = tables[request.uri.pathSegments.last] ?? const [];
       request.response
         ..headers.contentType = ContentType.json
-        ..write('[]');
+        ..write(jsonEncode(rows));
       await request.response.close();
     });
 
@@ -141,6 +149,7 @@ void main() {
       sendTimeout: const Duration(seconds: 1),
     );
     final none = NoCalls();
+    cache = OfflineCache(connectivity: connectivity);
     sync = OfflineSync(
       buildings: buildings,
       rooms: none,
@@ -152,7 +161,7 @@ void main() {
       about: FakeAbout(),
       survey: FakeSurvey(),
       client: SupabaseClient('http://127.0.0.1:${rest.port}', 'test-key'),
-      cache: OfflineCache(connectivity: connectivity),
+      cache: cache,
       queue: queue,
       connectivity: connectivity,
       tiles: tiles,
@@ -239,6 +248,33 @@ void main() {
       await sync.warmUp();
       expect(buildings.refreshes, 2);
       expect(await stamp(), isNotNull);
+    });
+
+    test('saves active floors and indoor edges; null is_active counts as '
+        'active (json_utils rule)', () async {
+      List<Map<String, dynamic>> shapes(Map<String, dynamic> Function(int) r) =>
+          [
+            {...r(1), 'is_active': true},
+            {...r(2), 'is_active': false},
+            {...r(3), 'is_active': null},
+            r(4),
+          ];
+      tables['building_floors'] = shapes(
+          (id) => {'id': id, 'building_id': 9, 'floor_number': id});
+      tables['indoor_edges'] =
+          shapes((id) => {'id': 'e$id', 'floor_plan_id': '1'});
+
+      await sync.warmUp();
+
+      List<Object?> ids(CacheEntry? e) =>
+          [for (final r in e!.data as List) (r as Map)['id']];
+      expect(ids(await cache.get(FloorPlanRepository.buildingCacheKey(9))),
+          [1, 3, 4]);
+      expect(ids(await cache.get(IndoorNavigationRepository.edgesCacheKey('1'))),
+          ['e1', 'e3', 'e4']);
+      // No indoor map entry for the inactive floor.
+      expect(await cache.get(IndoorNavigationRepository.edgesCacheKey('2')),
+          isNull);
     });
 
     test('two at once run as one', () async {

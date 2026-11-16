@@ -15,7 +15,13 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> with CampusGate {
   bool _isLoading = false;
-  String? _errorMessage;
+
+  /// Starts with the error that sent the user here, e.g. an account that
+  /// couldn't be checked on launch.
+  late String? _errorMessage = switch (context.read<AuthCubit>().state) {
+    AuthError(:final message) => message,
+    _ => null,
+  };
 
   void _signInWithGoogle() {
     setState(() {

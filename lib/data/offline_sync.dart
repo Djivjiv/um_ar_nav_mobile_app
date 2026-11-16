@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/network/connectivity_service.dart';
+import '../core/utils/json_utils.dart';
 import 'local/campus_tile_cache.dart';
 import 'local/floor_plan_image_cache.dart';
 import 'local/offline_cache.dart';
@@ -152,17 +153,19 @@ class OfflineSync {
     }
   }
 
+  /// Every row of [table]; with [activeOnly], filtered on the device by
+  /// [J.activeRows] (missing / null `is_active` counts as active).
   Future<List<Map<String, dynamic>>> _all(
     String table, {
     String columns = '*',
     bool activeOnly = false,
   }) async {
-    final rows = await fetchAllPages((from, to) async {
-      var q = _client.from(table).select(columns);
-      if (activeOnly) q = q.eq('is_active', true);
-      return await q.order('id').range(from, to);
-    }).timeout(const Duration(seconds: 60));
-    return rows.cast<Map<String, dynamic>>();
+    final rows = await fetchAllPages((from, to) async => await _client
+        .from(table)
+        .select(columns)
+        .order('id')
+        .range(from, to)).timeout(const Duration(seconds: 60));
+    return activeOnly ? J.activeRows(rows) : rows.cast<Map<String, dynamic>>();
   }
 
   static Map<String, List<Map<String, dynamic>>> _groupBy(

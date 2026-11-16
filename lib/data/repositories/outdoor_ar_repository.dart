@@ -72,11 +72,9 @@ class OutdoorArRepository {
       _network = network;
       unawaited(_offline.remove(_legacyPointsCacheKey));
       return network;
-    } on PostgrestException catch (e) {
-      throw RepositoryException(
-          'Could not load the AR path network: ${e.message}');
-    } catch (_) {
-      throw RepositoryException('Could not load the AR path network.');
+    } catch (e) {
+      throw RepositoryException.logged(
+          'Could not load the AR path network.', e);
     }
   }
 }

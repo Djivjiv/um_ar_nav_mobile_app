@@ -9,6 +9,7 @@ import '../../../core/utils/building_icon_map.dart';
 import '../../bloc/building/building_cubit.dart';
 import '../../widgets/floor_plans_button.dart';
 import '../../widgets/loading_skeleton.dart';
+import '../../widgets/location_not_set_note.dart';
 import '../../widgets/route_start_picker.dart';
 
 class BuildingDetailScreen extends StatefulWidget {
@@ -129,14 +130,23 @@ class _BuildingDetailScreenState extends State<BuildingDetailScreen> {
                         ),
                       ],
                       const SizedBox(height: 24),
+                      // No position: the information stays, Navigate is off.
+                      if (!b.hasLocation) ...[
+                        LocationNotSetNote(buildingName: b.label),
+                        const SizedBox(height: 12),
+                      ],
                       ElevatedButton.icon(
-                        onPressed: () async {
-                          // GPS start, else the user picks one — never a
-                          // guessed start node.
-                          final started =
-                              await startRouteToBuilding(context, b);
-                          if (started && context.mounted) context.go('/map');
-                        },
+                        onPressed: !b.hasLocation
+                            ? null
+                            : () async {
+                                // GPS start, else the user picks one — never
+                                // a guessed start node.
+                                final started =
+                                    await startRouteToBuilding(context, b);
+                                if (started && context.mounted) {
+                                  context.go('/map');
+                                }
+                              },
                         icon: const Icon(Icons.directions),
                         label: const Text('Navigate Here'),
                       ),

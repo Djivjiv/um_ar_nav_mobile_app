@@ -28,10 +28,12 @@ import '../../bloc/search/search_cubit.dart';
 import '../../widgets/building_bottom_sheet.dart';
 import '../../widgets/dev_coordinate_panel.dart';
 import '../../widgets/floor_plans_button.dart';
+import '../../widgets/location_not_set_note.dart';
 import '../../widgets/navigation_path_painter.dart';
 import '../../widgets/route_info_panel.dart';
 import '../../widgets/route_start_picker.dart';
 import '../../widgets/um_map_widget.dart';
+import '../../../services/ar_permissions.dart';
 import '../../../services/unity_bridge_service.dart';
 import '../ar/ar_navigation_screen.dart';
 import '../ar/unity_ar_screen.dart';
@@ -207,6 +209,9 @@ class _MapScreenState extends State<MapScreen> {
     final buildingId = destBuildingId?.toString();
     final useUnity = await UnityBridgeService.instance.isAvailable();
     if (!mounted) return;
+    // Unity never opens without camera and location.
+    if (useUnity && !await ensureArPermissions(context)) return;
+    if (!mounted) return;
 
     Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<void>(
@@ -218,6 +223,8 @@ class _MapScreenState extends State<MapScreen> {
                 fromName: fromName,
                 distanceMeters: navState.distanceMeters,
                 destinationLatLng: navState.path.last,
+                destinationType: _selectedTo?['type']?.toString(),
+                destinationId: _selectedTo?['id']?.toString(),
                 routeNodeIds: navState.pathNodeIds,
               )
             : ARNavigationScreen(
@@ -241,48 +248,33 @@ class _MapScreenState extends State<MapScreen> {
   List<BuildingModel> get _buildings =>
       context.read<BuildingCubit>().state.buildings;
 
+  /// The building [id] names, or null — never another building in its place.
+  BuildingModel? _buildingWithId(dynamic id) =>
+      id == null ? null : placeBuilding(_buildings, id);
+
   Future<void> _onPlaceSelected(Map<String, dynamic> place) async {
-    double? lat;
-    double? lng;
-
     // The building this place belongs to (for coords + image).
-    final buildingIdKey = place['type'] == 'building'
-        ? place['id']
-        : place['building_id'];
-    BuildingModel? building;
-    if (buildingIdKey != null && _buildings.isNotEmpty) {
-      building = _buildings.firstWhere(
-        (b) => b.id.toString() == buildingIdKey.toString(),
-        orElse: () => _buildings.first,
-      );
-    }
-
-    if (place['type'] == 'building') {
-      lat = (place['lat'] as num?)?.toDouble() ?? building?.lat;
-      lng = (place['lng'] as num?)?.toDouble() ?? building?.lng;
-    } else {
-      lat = building?.lat;
-      lng = building?.lng;
-    }
-
-    if (lat == null || lng == null) return;
+    final building = _buildingWithId(
+        place['type'] == 'building' ? place['id'] : place['building_id']);
+    final at = placeLocation(place, building);
 
     _buildingImageUrl =
         (building?.firstImage?.isNotEmpty == true) ? building!.firstImage : null;
 
     setState(() {
       _selectedPlace = place;
-      _selectedPlaceLat = lat;
-      _selectedPlaceLng = lng;
+      _selectedPlaceLat = at?.latitude;
+      _selectedPlaceLng = at?.longitude;
     });
-    _map.move(LatLng(lat, lng), 18.0);
+    // No position: the sheet opens with no pin and says so.
+    if (at != null) _map.move(at, 18.0);
 
     // Load facilities for the building so the sheet can list them.
     final bId = _buildingIdFor(place);
     if (bId != null) context.read<BuildingCubit>().selectBuilding(bId);
 
     if (!mounted) return;
-    _showPlaceBottomSheet(place, lat, lng);
+    _showPlaceBottomSheet(place, at, building);
   }
 
   void _clearSelectedPlace() {
@@ -295,8 +287,14 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _showPlaceBottomSheet(
-      Map<String, dynamic> place, double lat, double lng) {
+      Map<String, dynamic> place, LatLng? at, BuildingModel? building) {
     final type = place['type'] as String;
+    // Without a position there is no route: Navigate is off, and says why.
+    final located = at != null;
+    final buildingName = building?.label ??
+        (type == 'building'
+            ? place['name'].toString()
+            : place['subtitle'].toString().split('—').first.trim());
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -484,16 +482,22 @@ class _MapScreenState extends State<MapScreen> {
                     },
                   ),
                 const SizedBox(height: 20),
+                if (!located) ...[
+                  LocationNotSetNote(buildingName: buildingName),
+                  const SizedBox(height: 12),
+                ],
                 // Navigate Here
                 SizedBox(
                   width: double.infinity,
                   height: 50,
                   child: ElevatedButton.icon(
-                    onPressed: () {
-                      Navigator.pop(context);
-                      setState(() => _selectedTo = place);
-                      _showRoutePlanner(keepTo: true);
-                    },
+                    onPressed: !located
+                        ? null
+                        : () {
+                            Navigator.pop(context);
+                            setState(() => _selectedTo = place);
+                            _showRoutePlanner(keepTo: true);
+                          },
                     icon: const Icon(Icons.directions,
                         color: AppColors.accentGold),
                     label: const Text('Navigate Here',
@@ -566,32 +570,17 @@ class _MapScreenState extends State<MapScreen> {
 
   String _buildingField(
       dynamic id, String? Function(BuildingModel) pick) {
-    if (_buildings.isEmpty) return 'N/A';
-    final b = _buildings.firstWhere(
-      (b) => b.id.toString() == id.toString(),
-      orElse: () => _buildings.first,
-    );
-    return pick(b) ?? 'N/A';
+    final b = _buildingWithId(id);
+    return (b == null ? null : pick(b)) ?? 'N/A';
   }
 
   String _buildingFloors(dynamic id) {
-    if (_buildings.isEmpty) return 'N/A';
-    final b = _buildings.firstWhere(
-      (b) => b.id.toString() == id.toString(),
-      orElse: () => _buildings.first,
-    );
+    final b = _buildingWithId(id);
+    if (b == null) return 'N/A';
     return '${b.floorCount} ${b.floorCount == 1 ? "floor" : "floors"}';
   }
 
-  String _buildingName(dynamic id) {
-    if (_buildings.isEmpty) return '';
-    return _buildings
-        .firstWhere(
-          (b) => b.id.toString() == id.toString(),
-          orElse: () => _buildings.first,
-        )
-        .name;
-  }
+  String _buildingName(dynamic id) => _buildingWithId(id)?.name ?? '';
 
   // ───────────────────────── Destinations ─────────────────────────
 
@@ -995,15 +984,13 @@ class _MapScreenState extends State<MapScreen> {
 
   // ───────────────────────── Routing ─────────────────────────
 
+  /// Null for a place without a position — never a 0,0 or another building's.
   LatLng? _latLngFor(Map<String, dynamic> dest) {
-    if (dest['type'] == 'building' && dest['lat'] != null) {
-      final lat = (dest['lat'] as num).toDouble();
-      final lng = (dest['lng'] as num).toDouble();
-      return LatLng(lat, lng);
-    }
     final buildingId = _buildingIdFor(dest);
-    if (buildingId == null) return null;
-    return context.read<BuildingCubit>().buildingById(buildingId)?.location;
+    final building = buildingId == null
+        ? null
+        : context.read<BuildingCubit>().buildingById(buildingId);
+    return placeLocation(dest, building);
   }
 
   int? _buildingIdFor(Map<String, dynamic> dest) {
@@ -1104,8 +1091,10 @@ class _MapScreenState extends State<MapScreen> {
   /// Rough indoor distance (metres) + walk seconds between two rooms in the
   /// same building — straight-line node-to-node on the origin floor, scaled by
   /// the floor's metres per pixel ([FloorPlanModel.effectiveMetersPerPixel]),
-  /// plus ~15 m per floor when they differ.
-  Future<({double meters, int seconds})> _indoorRouteEstimate({
+  /// plus ~15 m per floor when they differ. [approximate] when that floor is
+  /// uncalibrated ([FloorPlanModel.isCalibrated]).
+  Future<({double meters, int seconds, bool approximate})>
+      _indoorRouteEstimate({
     required String buildingId,
     String? fromRoomId,
     String? toRoomId,
@@ -1115,6 +1104,7 @@ class _MapScreenState extends State<MapScreen> {
     required int toFloor,
   }) async {
     var meters = 0.0;
+    var approximate = false;
     final floorRepo = context.read<FloorPlanRepository>();
     final indoorRepo = context.read<IndoorNavigationRepository>();
     try {
@@ -1161,6 +1151,7 @@ class _MapScreenState extends State<MapScreen> {
           final pixels = math.sqrt(dx * dx + dy * dy);
 
           meters = pixels * floorPlan.effectiveMetersPerPixel;
+          approximate = !floorPlan.isCalibrated;
         }
       }
     } catch (e) {
@@ -1170,7 +1161,11 @@ class _MapScreenState extends State<MapScreen> {
     if (fromFloor != toFloor) {
       meters += (toFloor - fromFloor).abs() * 15.0;
     }
-    return (meters: meters, seconds: (meters / 0.8).ceil());
+    return (
+      meters: meters,
+      seconds: (meters / 0.8).ceil(),
+      approximate: approximate,
+    );
   }
 
   Future<bool> _buildingHasElevator(String buildingId) =>
@@ -1231,6 +1226,7 @@ class _MapScreenState extends State<MapScreen> {
         startInTopView: fromFloor == toFloor,
         distanceMeters: estimate.meters,
         estimatedMinutes: (estimate.seconds / 60).ceil(),
+        distanceApproximate: estimate.approximate,
       );
       if (!mounted) return;
       setState(() => _indoorRoute = route);
@@ -1254,7 +1250,10 @@ class _MapScreenState extends State<MapScreen> {
     final fromLatLng = _latLngFor(from);
     final toLatLng = _latLngFor(to);
     if (fromLatLng == null || toLatLng == null) {
-      _routeSnack('Could not resolve those locations on the map.');
+      // A building with no position yet: say which, never guess one.
+      final missing = fromLatLng == null ? from : to;
+      _routeSnack(unplacedEndpointMessage(
+          _buildingWithId(_buildingIdFor(missing))));
       return;
     }
 
@@ -1648,7 +1647,8 @@ class _MapScreenState extends State<MapScreen> {
             children: [
               _indoorStat(
                 (route.distanceMeters ?? 0) > 0
-                    ? '${route.distanceMeters!.toStringAsFixed(0)}m'
+                    ? FloorPlanModel.distanceText(route.distanceMeters!,
+                        calibrated: !route.distanceApproximate)
                     : '---',
                 'distance',
                 AppColors.textPrimary,

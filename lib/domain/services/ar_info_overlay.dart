@@ -173,8 +173,13 @@ BuildingModel? arInfoBuilding({
   int? currentId,
 }) {
   const distance = Distance();
+  // A building without a position is only ever the destination, by the
+  // route's own distance — never "near" by a made-up centre.
   double metersTo(BuildingModel b) {
-    final d = distance.as(LengthUnit.Meter, position, b.location);
+    final at = b.location;
+    final d = at == null
+        ? double.infinity
+        : distance.as(LengthUnit.Meter, position, at);
     return b.id == destinationId && metersToDestination != null
         ? math.min(d, metersToDestination)
         : d;

@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/utils/device_utils.dart';
+import '../../core/utils/json_utils.dart';
 import '../local/offline_cache.dart';
 import '../local/pending_write_queue.dart';
 import '../models/survey_question_model.dart';
@@ -100,8 +101,9 @@ class SurveyRepository {
           String function, Map<String, dynamic> params) async =>
       await _client.rpc(function, params: params);
 
-  /// Network first; offline, the last saved questions; with neither, the
-  /// canonical SUS items.
+  /// Active questions ([J.activeRows]: missing / null `is_active` counts as
+  /// active). Network first; offline, the last saved questions; with
+  /// neither, the canonical SUS items.
   Future<List<SurveyQuestionModel>> getQuestions() async {
     try {
       final rows = await _offline.fetch<List<dynamic>>(
@@ -109,12 +111,10 @@ class SurveyRepository {
         () async => await _client
             .from('survey_questions')
             .select()
-            .eq('is_active', true)
             .order('question_number'),
       );
-      final list = rows
-          .map((e) => SurveyQuestionModel.fromMap(e as Map<String, dynamic>))
-          .toList();
+      final list =
+          J.activeRows(rows).map(SurveyQuestionModel.fromMap).toList();
       return list.isEmpty ? SurveyQuestionModel.standardSus : list;
     } catch (_) {
       return SurveyQuestionModel.standardSus;

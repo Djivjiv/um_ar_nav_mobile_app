@@ -309,6 +309,14 @@ class AppSearchDelegate extends SearchDelegate<void> {
     };
   }
 
+  /// "Facility · Library · Floor 2 · Staff only".
+  static String _facilitySubtitle(FacilityHit hit) => [
+        'Facility',
+        if (hit.buildingName != null) hit.buildingName!,
+        if (hit.facility.floor != null) 'Floor ${hit.facility.floor}',
+        if (hit.access != null) hit.access!,
+      ].join(' · ');
+
   @override
   Widget buildResults(BuildContext context) => _body(context);
 
@@ -402,6 +410,23 @@ class AppSearchDelegate extends SearchDelegate<void> {
                     'floor': r.floor,
                     'icon': Icons.door_front_door_outlined,
                     'color': AppColors.infoBlue,
+                  }),
+                ),
+              for (final hit in state.facilities)
+                ListTile(
+                  leading: const Icon(Icons.meeting_room_outlined,
+                      color: AppColors.accentGold),
+                  title: Text(hit.facility.roomName),
+                  subtitle: Text(_facilitySubtitle(hit)),
+                  onTap: () => _pick(context, {
+                    'type': 'facility',
+                    'id': hit.facility.id.toString(),
+                    'name': hit.facility.roomName,
+                    'subtitle': _facilitySubtitle(hit),
+                    'building_id': hit.facility.buildingId,
+                    'floor': hit.facility.floor,
+                    'icon': Icons.meeting_room_outlined,
+                    'color': AppColors.accentGold,
                   }),
                 ),
               for (final n in state.indoorNodes)

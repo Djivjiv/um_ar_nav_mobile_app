@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/utils/json_utils.dart';
 import '../local/offline_cache.dart';
 import '../local/pending_write_queue.dart';
 import '../models/outdoor_node_model.dart';
@@ -41,7 +42,6 @@ class OutdoorNavigationRepository {
         () => fetchAllPages((from, to) async => await _client
             .from('outdoor_nodes')
             .select()
-            .eq('is_active', true)
             .order('id')
             .range(from, to)),
       );
@@ -50,23 +50,20 @@ class OutdoorNavigationRepository {
         () => fetchAllPages((from, to) async => await _client
             .from('outdoor_edges')
             .select()
-            .eq('is_active', true)
             .order('id')
             .range(from, to)),
       );
 
-      _nodes = nodeRows
-          .map((e) => OutdoorNodeModel.fromMap(e as Map<String, dynamic>))
+      // Missing / null `is_active` counts as active ([J.activeRows]).
+      _nodes = J
+          .activeRows(nodeRows)
+          .map(OutdoorNodeModel.fromMap)
           .where((n) => n.lat != 0 && n.lng != 0)
           .toList();
-      _edges = edgeRows
-          .map((e) => OutdoorEdgeModel.fromMap(e as Map<String, dynamic>))
-          .toList();
+      _edges = J.activeRows(edgeRows).map(OutdoorEdgeModel.fromMap).toList();
       _loaded = true;
-    } on PostgrestException catch (e) {
-      throw RepositoryException('Could not load the campus map: ${e.message}');
-    } catch (_) {
-      throw RepositoryException('Could not load the campus map.');
+    } catch (e) {
+      throw RepositoryException.logged('Could not load the campus map.', e);
     }
   }
 

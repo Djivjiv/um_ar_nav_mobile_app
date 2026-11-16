@@ -1,12 +1,21 @@
 package com.example.um_ar_mobile_app
 
+import android.Manifest
 import android.app.Activity
+import android.app.Application
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
 import org.json.JSONObject
+import java.lang.ref.WeakReference
 
 /**
  * Bridges Flutter to a Unity AR player exported as an Android Library
@@ -15,26 +24,46 @@ import org.json.JSONObject
  * repository and cannot build under this project's Android Gradle Plugin;
  * see the `unity-ar-blocked` note on the Flutter side).
  *
- * The Unity .aar is NOT part of this repo yet. Every method below is
- * written to keep working unmodified once it is added: the Unity player
- * class is only ever referenced by fully-qualified string name via
- * reflection (never imported directly), so this file compiles today and
- * will start actually launching Unity the moment
- * com.unity3d.player.UnityPlayerActivity is on the classpath (dropped in
- * under android/unityLibrary and wired into android/app/build.gradle) —
- * nothing here needs to change for that to happen.
+ * The Unity classes are only ever referenced by fully-qualified string name
+ * via reflection (never imported directly), so this file compiles and runs
+ * without the export in android/unityLibrary; every call then answers
+ * "Unity not available" instead of crashing.
+ *
+ * Flutter → Unity: [sendToUnity], i.e.
+ * `UnityPlayer.UnitySendMessage("FlutterBridge", "OnFlutterMessage", json)`.
+ * Unity → Flutter: Unity calls the static [onUnityMessage] (keep rule in
+ * proguard-rules.pro), which forwards to the event channel.
  */
 object UnityBridge : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
     private const val METHOD_CHANNEL = "com.um.arnav/unity"
     private const val EVENT_CHANNEL = "com.um.arnav/unity_events"
     private const val UNITY_ACTIVITY_CLASS = "com.unity3d.player.UnityPlayerActivity"
+    private const val UNITY_PLAYER_CLASS = "com.unity3d.player.UnityPlayer"
+    private const val UNITY_GAME_OBJECT = "FlutterBridge"
+    private const val UNITY_METHOD = "OnFlutterMessage"
+    private const val UNITY_NOT_AVAILABLE = "Unity not available"
+    private const val CLEAR_MESSAGE = """{"type":"clear"}"""
+
+    private const val CAMERA_REQUEST_CODE = 7301
 
     private var activity: Activity? = null
     private var eventSink: EventChannel.EventSink? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** The open Unity player, so [stopUnity] can close it. */
+    private var unityActivity: WeakReference<Activity>? = null
+    private var tracking = false
+
+    /** The Flutter call waiting for the camera permission dialog. */
+    private var pendingCameraResult: MethodChannel.Result? = null
 
     /** Call from MainActivity.configureFlutterEngine(). */
     fun attach(activity: Activity, engine: FlutterEngine) {
         this.activity = activity
+        if (!tracking) {
+            activity.application.registerActivityLifecycleCallbacks(UnityActivityTracker)
+            tracking = true
+        }
         MethodChannel(engine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
             .setMethodCallHandler(this)
         EventChannel(engine.dartExecutor.binaryMessenger, EVENT_CHANNEL)
@@ -47,8 +76,58 @@ object UnityBridge : MethodChannel.MethodCallHandler, EventChannel.StreamHandler
             "startOutdoorNavigation" -> launchUnity("start_outdoor", call.arguments, result)
             "startIndoorNavigation" -> launchUnity("start_indoor", call.arguments, result)
             "stopNavigation" -> stopUnity(result)
+            "sendToUnity" -> {
+                val json = call.arguments as? String
+                if (json == null) {
+                    result.error("BAD_ARGUMENT", "sendToUnity expects a JSON string", null)
+                    return
+                }
+                val error = sendToUnity(json)
+                if (error == null) result.success(true)
+                else result.error("UNITY_NOT_AVAILABLE", error, null)
+            }
+            "cameraPermission" -> result.success(cameraStatus(afterRequest = false))
+            "requestCameraPermission" -> requestCamera(result)
             else -> result.notImplemented()
         }
+    }
+
+    // ── Camera permission, checked before Unity opens ──────────────────
+    // Framework APIs only (API 23+); below that it is granted at install.
+    // "granted", "denied", or "permanentlyDenied" — Android only tells the
+    // last one after a request: refused and no rationale to show.
+
+    private fun cameraStatus(afterRequest: Boolean): String {
+        val act = activity ?: return "denied"
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return "granted"
+        if (act.checkSelfPermission(Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        ) return "granted"
+        return if (afterRequest &&
+            !act.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+        ) "permanentlyDenied" else "denied"
+    }
+
+    private fun requestCamera(result: MethodChannel.Result) {
+        val act = activity
+        if (act == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+            cameraStatus(afterRequest = false) == "granted"
+        ) {
+            result.success(cameraStatus(afterRequest = false))
+            return
+        }
+        // A second request while the dialog is up answers the first.
+        pendingCameraResult?.success(cameraStatus(afterRequest = false))
+        pendingCameraResult = result
+        act.requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_REQUEST_CODE)
+    }
+
+    /** Call from MainActivity.onRequestPermissionsResult(). */
+    fun onRequestPermissionsResult(requestCode: Int) {
+        if (requestCode != CAMERA_REQUEST_CODE) return
+        val result = pendingCameraResult ?: return
+        pendingCameraResult = null
+        result.success(cameraStatus(afterRequest = true))
     }
 
     private fun isUnityPlayerPresent(): Boolean {
@@ -90,19 +169,69 @@ object UnityBridge : MethodChannel.MethodCallHandler, EventChannel.StreamHandler
         }
     }
 
+    /**
+     * `UnityPlayer.UnitySendMessage("FlutterBridge", "OnFlutterMessage", json)`
+     * by reflection. Null when sent; otherwise why not — the class is missing,
+     * or Unity's native side isn't loaded (a LinkageError, hence Throwable).
+     */
+    fun sendToUnity(json: String): String? {
+        val method = try {
+            Class.forName(UNITY_PLAYER_CLASS).getMethod(
+                "UnitySendMessage",
+                String::class.java,
+                String::class.java,
+                String::class.java,
+            )
+        } catch (e: Throwable) {
+            return UNITY_NOT_AVAILABLE
+        }
+        return try {
+            method.invoke(null, UNITY_GAME_OBJECT, UNITY_METHOD, json)
+            null
+        } catch (e: Throwable) {
+            "$UNITY_NOT_AVAILABLE: ${(e.cause ?: e).message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    /** Sends `clear`, then closes the Unity player if it is open. */
     private fun stopUnity(result: MethodChannel.Result) {
-        // TODO(unity): once UnityPlayerActivity is real, signal it to finish
-        // (e.g. a static WeakReference set from its onCreate, or a local
-        // broadcast) instead of this no-op.
+        sendToUnity(CLEAR_MESSAGE)
+        unityActivity?.get()?.let { if (!it.isFinishing) it.finish() }
+        unityActivity = null
         result.success(true)
     }
 
     /**
-     * Forwards an event to Flutter. Called from here on failure paths today;
-     * once the real Unity player exists, its native callback (Unity's
-     * `UnitySendMessage` arrives back into a plain Java/Kotlin method you
-     * expose to it) should call this too, e.g. for "arrived" / "qr_scanned".
+     * Unity → Flutter. Unity calls this from its own thread, e.g.
+     * `new AndroidJavaClass("com.example.um_ar_mobile_app.UnityBridge")
+     * .CallStatic("onUnityMessage", json)`. The JSON's `type` becomes the
+     * event name; malformed JSON becomes an `error` event.
      */
+    @JvmStatic
+    fun onUnityMessage(json: String) {
+        val payload: Map<String, Any?> = try {
+            val map = jsonObjectToMap(JSONObject(json))
+            if (map.containsKey("event")) map else map + ("event" to map["type"])
+        } catch (e: Exception) {
+            mapOf("event" to "error", "message" to "Malformed Unity message: $json")
+        }
+        mainHandler.post { emitEvent(payload) }
+    }
+
+    private fun jsonObjectToMap(obj: JSONObject): Map<String, Any?> {
+        val map = LinkedHashMap<String, Any?>()
+        for (key in obj.keys()) map[key] = jsonValue(obj.get(key))
+        return map
+    }
+
+    private fun jsonValue(value: Any?): Any? = when (value) {
+        JSONObject.NULL, null -> null
+        is JSONObject -> jsonObjectToMap(value)
+        is JSONArray -> List(value.length()) { jsonValue(value.get(it)) }
+        else -> value
+    }
+
+    /** Forwards an event to Flutter. Main thread only. */
     fun emitEvent(payload: Map<String, Any?>) {
         eventSink?.success(payload)
     }
@@ -113,5 +242,28 @@ object UnityBridge : MethodChannel.MethodCallHandler, EventChannel.StreamHandler
 
     override fun onCancel(arguments: Any?) {
         eventSink = null
+    }
+
+    /** Remembers the Unity player's activity while it is open. */
+    private object UnityActivityTracker : Application.ActivityLifecycleCallbacks {
+        private fun isUnity(activity: Activity): Boolean = try {
+            Class.forName(UNITY_ACTIVITY_CLASS).isInstance(activity)
+        } catch (e: Throwable) {
+            false
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+            if (isUnity(activity)) unityActivity = WeakReference(activity)
+        }
+
+        override fun onActivityDestroyed(activity: Activity) {
+            if (unityActivity?.get() === activity) unityActivity = null
+        }
+
+        override fun onActivityStarted(activity: Activity) {}
+        override fun onActivityResumed(activity: Activity) {}
+        override fun onActivityPaused(activity: Activity) {}
+        override fun onActivityStopped(activity: Activity) {}
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
     }
 }

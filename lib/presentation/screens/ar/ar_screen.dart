@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -5,16 +6,35 @@ import 'package:latlong2/latlong.dart';
 
 import '../../../core/config/maptiler_config.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../services/ar_permissions.dart';
 import '../../../services/unity_bridge_service.dart';
 import '../../bloc/navigation/outdoor_nav_cubit.dart';
 import 'ar_navigation_screen.dart';
 import 'unity_ar_screen.dart';
+import 'unity_ar_test_screen.dart';
+
+const String arTestRouteLabel = 'AR test route';
 
 /// The AR tab — a launcher for the full-screen [ARNavigationScreen]. It shows
 /// the current route (if any) and starts AR guidance; with no route it can
 /// still open an AR compass pointed at the campus.
 class ArScreen extends StatelessWidget {
-  const ArScreen({super.key});
+  /// The "AR test route" button ([UnityArTestScreen]); never shown outside
+  /// debug builds, whatever this says.
+  final bool showTestRoute;
+
+  const ArScreen({super.key, this.showTestRoute = true});
+
+  /// Asks for camera and location first when Unity is there, as a real trip
+  /// does; without Unity the test screen just says so.
+  Future<void> _openTestRoute(BuildContext context) async {
+    if (await UnityBridgeService.instance.isAvailable()) {
+      if (!context.mounted || !await ensureArPermissions(context)) return;
+    }
+    if (!context.mounted) return;
+    Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => const UnityArTestScreen()));
+  }
 
   Future<void> _launch(BuildContext context, OutdoorNavState nav) async {
     final hasRoute = nav.hasRoute && nav.path.length >= 2;
@@ -31,6 +51,9 @@ class ArScreen extends StatelessWidget {
     final useUnity =
         hasRoute && await UnityBridgeService.instance.isAvailable();
     if (!context.mounted) return;
+    // Unity never opens without camera and location.
+    if (useUnity && !await ensureArPermissions(context)) return;
+    if (!context.mounted) return;
 
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -42,6 +65,8 @@ class ArScreen extends StatelessWidget {
                 fromName: fromName,
                 distanceMeters: distanceMeters,
                 destinationLatLng: destinationLatLng,
+                destinationType: to?.placeType,
+                destinationId: to?.placeId,
                 routeNodeIds: nav.pathNodeIds,
               )
             : ARNavigationScreen(
@@ -172,6 +197,16 @@ class ArScreen extends StatelessWidget {
                       child: const Text('Go to Map',
                           style:
                               TextStyle(color: AppColors.primaryMaroon)),
+                    ),
+                  ],
+                  // kDebugMode is a compile-time false in release builds, so
+                  // the button and the test screen are left out entirely.
+                  if (kDebugMode && showTestRoute) ...[
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: () => _openTestRoute(context),
+                      icon: const Icon(Icons.bug_report_outlined),
+                      label: const Text(arTestRouteLabel),
                     ),
                   ],
                 ],

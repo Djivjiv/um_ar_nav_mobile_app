@@ -44,6 +44,10 @@ class NavigationRoute {
   final double? distanceMeters;
   final int? estimatedMinutes;
 
+  /// [distanceMeters] was measured on an uncalibrated floor plan, so it is
+  /// shown as "about".
+  final bool distanceApproximate;
+
   // Indoor.
   final bool hasElevator;
   String? selectedTransport; // 'stairs' | 'elevator'
@@ -69,6 +73,7 @@ class NavigationRoute {
     this.toName,
     this.distanceMeters,
     this.estimatedMinutes,
+    this.distanceApproximate = false,
     this.hasElevator = false,
     this.selectedTransport,
   });

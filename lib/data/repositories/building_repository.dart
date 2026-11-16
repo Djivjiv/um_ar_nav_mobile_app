@@ -1,6 +1,7 @@
 import 'package:collection/collection.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/utils/json_utils.dart';
 import '../local/offline_cache.dart';
 import '../models/building_model.dart';
 import 'repository_exception.dart';
@@ -16,30 +17,24 @@ class BuildingRepository {
 
   List<BuildingModel>? _cache;
 
-  /// Active buildings. Network first; offline, the last saved copy.
+  /// Active buildings ([J.activeRows]: missing / null `is_active` counts as
+  /// active). Network first; offline, the last saved copy. Buildings without
+  /// a position are kept, with [BuildingModel.hasLocation] false.
   Future<List<BuildingModel>> getBuildings({bool forceRefresh = false}) async {
     if (_cache != null && !forceRefresh) return _cache!;
     try {
       final rows = await _offline.fetch<List<dynamic>>(
         cacheKey,
-        () async => await _client
-            .from('buildings')
-            .select()
-            .eq('is_active', true)
-            .order('name'),
+        () async => await _client.from('buildings').select().order('name'),
       );
-      _cache = rows
-          .map((e) => BuildingModel.fromMap(e as Map<String, dynamic>))
-          .where((b) => b.lat != 0 && b.lng != 0)
-          .toList();
+      _cache = J.activeRows(rows).map(BuildingModel.fromMap).toList();
       return _cache!;
-    } on PostgrestException catch (e) {
-      throw RepositoryException('Could not load buildings: ${e.message}');
-    } catch (_) {
-      throw RepositoryException('Could not load buildings.');
+    } catch (e) {
+      throw RepositoryException.logged('Could not load buildings.', e);
     }
   }
 
+  /// One building, with or without a position (as in [getBuildings]).
   Future<BuildingModel?> getBuildingById(int id) async {
     final cached = _cache?.firstWhereOrNull((b) => b.id == id);
     if (cached != null) return cached;

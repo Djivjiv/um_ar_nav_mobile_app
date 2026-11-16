@@ -31,6 +31,8 @@ class _AccountAccessWatcherState extends State<AccountAccessWatcher>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      // A failed check is ignored on purpose: the user keeps the access they
+      // had, and the next return to the app checks again.
       context.read<AuthCubit>().recheckAccess();
     }
   }

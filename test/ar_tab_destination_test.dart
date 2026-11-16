@@ -209,7 +209,7 @@ void main() {
       final nav = cubit();
       await routeTo(nav, 'facility', '9');
 
-      await nav.rerouteFrom(hall.location);
+      await nav.rerouteFrom(hall.location!);
 
       expect(nav.state.to?.placeType, 'facility');
       expect(nav.state.to?.placeId, '9');

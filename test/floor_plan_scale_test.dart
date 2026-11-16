@@ -69,4 +69,54 @@ void main() {
       expect(FloorPlanModel.fromMap(row).effectiveMetersPerPixel, 0.042);
     });
   });
+
+  group('uncalibrated floors', () {
+    FloorPlanModel plan({double? mpp, double scale = 1}) => FloorPlanModel(
+        id: 1,
+        buildingId: 2,
+        floorNumber: 1,
+        metersPerPixel: mpp,
+        scaleFactor: scale);
+
+    test('a real scale is calibrated', () {
+      expect(plan(mpp: 0.04).isCalibrated, isTrue);
+      expect(plan(scale: 0.03).isCalibrated, isTrue, reason: 'legacy scale');
+    });
+
+    test('the default stand-in is not', () {
+      for (final p in [
+        plan(),
+        plan(mpp: 0),
+        plan(mpp: -1),
+        plan(mpp: double.nan),
+        plan(mpp: double.infinity),
+        plan(scale: 0.5),
+        plan(scale: 0),
+      ]) {
+        expect(p.isCalibrated, isFalse,
+            reason: '${p.metersPerPixel} / ${p.scaleFactor}');
+        // The fallback itself is kept.
+        expect(p.effectiveMetersPerPixel, FloorPlanModel.defaultMetersPerPixel);
+      }
+    });
+
+    test('calibrated exactly when the scale is not the fallback', () {
+      for (final mpp in [null, -1.0, 0.0, 0.01, 0.05, 0.2, double.nan]) {
+        for (final scale in [0.0, 0.03, 0.49, 0.5, 1.0]) {
+          final p = plan(mpp: mpp, scale: scale);
+          final usesFallback = !FloorPlanModel.hasUsableScale(
+              metersPerPixel: mpp, scaleFactor: scale);
+          expect(p.isCalibrated, !usesFallback, reason: '$mpp / $scale');
+          if (p.isCalibrated) {
+            expect(p.effectiveMetersPerPixel, anyOf(mpp, scale));
+          }
+        }
+      }
+    });
+
+    test('distances on them read "about"', () {
+      expect(FloorPlanModel.distanceText(12.4, calibrated: true), '12m');
+      expect(FloorPlanModel.distanceText(12.4, calibrated: false), 'about 12m');
+    });
+  });
 }

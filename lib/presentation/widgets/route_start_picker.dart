@@ -105,6 +105,7 @@ Future<bool> startRouteToBuilding(
       destination: destination,
       buildings: buildings,
       reason: here == null ? noLocationReason : offCampusReason,
+      canStartFrom: (b) => nav.startNodeForBuilding(b) != null,
     ),
   );
   if (start == null) return false;
@@ -121,10 +122,15 @@ class _StartPointSheet extends StatefulWidget {
   final BuildingRepository buildings;
   final String reason;
 
+  /// Whether a trip can leave from a building: it has an entrance, or a
+  /// position to find the nearest path node from.
+  final bool Function(BuildingModel) canStartFrom;
+
   const _StartPointSheet({
     required this.destination,
     required this.buildings,
     required this.reason,
+    required this.canStartFrom,
   });
 
   @override
@@ -182,7 +188,9 @@ class _StartPointSheetState extends State<_StartPointSheet> {
                     );
                   }
                   final list = snap.data!
-                      .where((b) => b.id != widget.destination.id)
+                      .where((b) =>
+                          b.id != widget.destination.id &&
+                          widget.canStartFrom(b))
                       .toList();
                   return ListView.builder(
                     itemCount: list.length,

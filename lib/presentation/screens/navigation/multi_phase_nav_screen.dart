@@ -239,6 +239,69 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
     } else if (_offRouteTracker.tracked) {
       _analytics.markOffRouteTracked();
     }
+    if (_offRoute != _offRouteTracker.offRoute && mounted) {
+      setState(() => _offRoute = _offRouteTracker.offRoute);
+    }
+  }
+
+  // ─────────────── re-route (outdoor leg) ───────────────
+
+  /// Shows the "You're off the route" banner.
+  bool _offRoute = false;
+  bool _rerouting = false;
+  String? _rerouteError;
+
+  /// Same as AR: a new route from the graph node nearest the last fix to
+  /// the same destination ([OutdoorNavCubit.rerouteFrom]). The turn-by-turn
+  /// view follows the cubit, so it redraws by itself.
+  Future<void> _reroute() async {
+    final me = _lastFix;
+    if (me == null || _rerouting) return;
+    setState(() {
+      _rerouting = true;
+      _rerouteError = null;
+    });
+    final cubit = context.read<OutdoorNavCubit>();
+    final ok = await cubit.rerouteFrom(me);
+    if (!mounted) return;
+    final s = cubit.state;
+    setState(() {
+      _rerouting = false;
+      if (ok && s.path.length >= 2) {
+        _analytics.recordReroute();
+        _offRouteTracker.reset();
+        _outdoorRoute = densifyPolyline(s.path);
+        _snap = null;
+        _offRoute = false;
+      } else {
+        _rerouteError = s.error ?? "Couldn't find a new route.";
+      }
+    });
+  }
+
+  /// "I have arrived" for when stepping through or GPS never gets there.
+  /// Saved as confirmed by the user unless GPS agrees (see [_completeTrip]).
+  Future<void> _confirmArrivedManually() async {
+    final name =
+        _route.toName ?? _route.destBuildingName ?? 'your destination';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Have you arrived?'),
+        content: Text(
+            'Only confirm if you are at $name but the app '
+            "hasn't detected it. This trip will be saved as confirmed by you."),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Not yet')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('I have arrived')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) _onArrived();
   }
 
   /// True only when a recent GPS fix is within the arrival radius of an
@@ -784,13 +847,16 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
 
   /// Metres per image pixel for the active floor plan. Falls back to a
   /// reasonable default when the plan carries no usable scale.
-  double get _metersPerPixel {
-    final plan = (_indoorFloorStep == 0 || !_needsTwoFloors)
-        ? _startPlan
-        : _destPlan;
-    return plan?.effectiveMetersPerPixel ??
-        FloorPlanModel.defaultMetersPerPixel;
-  }
+  double get _metersPerPixel =>
+      _activePlan?.effectiveMetersPerPixel ??
+      FloorPlanModel.defaultMetersPerPixel;
+
+  /// False when the active floor uses the default scale: its distances are
+  /// shown as "about" with [FloorPlanModel.uncalibratedNotice].
+  bool get _scaleCalibrated => _activePlan?.isCalibrated ?? false;
+
+  FloorPlanModel? get _activePlan =>
+      (_indoorFloorStep == 0 || !_needsTwoFloors) ? _startPlan : _destPlan;
 
   List<IndoorInstruction> _generateIndoorInstructions(
       List<Offset> pathPoints) {
@@ -872,7 +938,7 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
       String dir, double pixels, double meters, bool isLast) {
     if (isLast) return 'You have arrived!';
     final distStr = meters >= 1
-        ? '${meters.toStringAsFixed(0)}m'
+        ? FloorPlanModel.distanceText(meters, calibrated: _scaleCalibrated)
         : '${pixels.toStringAsFixed(0)} steps';
     switch (dir) {
       case 'straight':
@@ -1335,7 +1401,7 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
         .clamp(0, _route.phases.length - 1)];
     final continuesIndoors = nextPhase != NavigationPhase.arrived;
 
-    return TurnByTurnScreen(
+    final turnByTurn = TurnByTurnScreen(
       args: TurnByTurnArgs(
         path: _route.outdoorPath,
         nodes: const [],
@@ -1346,8 +1412,99 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
       destBuildingName: _route.destBuildingName,
       onArrivedAtBuilding: _advance,
       // Outdoor-only trips show their arrival inside the turn-by-turn view.
-      onArrived: continuesIndoors ? null : _completeTrip,
+      onArrived: continuesIndoors
+          ? null
+          : () => setState(_completeTrip),
       tripId: _analytics.tripId,
+    );
+    // Indoor legs end with their own arrival button.
+    final showArrived = !continuesIndoors && !_analytics.ended;
+    if (!_offRoute && !showArrived) return turnByTurn;
+
+    return Stack(
+      children: [
+        turnByTurn,
+        Positioned(
+          top: MediaQuery.of(context).padding.top + 180,
+          left: 16,
+          right: 16,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (_offRoute) _offRouteBanner(),
+              if (showArrived) ...[
+                const SizedBox(height: 8),
+                Material(
+                  color: Colors.white,
+                  elevation: 2,
+                  borderRadius: BorderRadius.circular(20),
+                  child: TextButton.icon(
+                    onPressed: _confirmArrivedManually,
+                    icon: const Icon(Icons.flag_outlined,
+                        color: AppColors.primaryMaroon),
+                    label: const Text('I have arrived',
+                        style: TextStyle(color: AppColors.primaryMaroon)),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Same banner and wording as AR navigation.
+  Widget _offRouteBanner() {
+    final off = _snap?.distanceFromRoute;
+    return Material(
+      color: AppColors.errorRed.withValues(alpha: 0.92),
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+        child: Row(
+          children: [
+            const Icon(Icons.wrong_location, color: Colors.white),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text("You're off the route",
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14)),
+                  Text(
+                    _rerouteError ??
+                        (off == null
+                            ? 'Head back to the walkway'
+                            : '${off.toStringAsFixed(0)} m from the walkway'),
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(
+              onPressed: _rerouting ? null : _reroute,
+              style: TextButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: AppColors.errorRed,
+              ),
+              child: _rerouting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: AppColors.errorRed),
+                    )
+                  : const Text('Re-route',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1832,7 +1989,7 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
                     const SizedBox(width: 4),
                     Text(
                       remainingDist >= 1
-                          ? '${remainingDist.toStringAsFixed(0)}m remaining'
+                          ? '${FloorPlanModel.distanceText(remainingDist, calibrated: _scaleCalibrated)} remaining'
                           : 'Almost there',
                       style: const TextStyle(
                           color: AppColors.accentGold, fontSize: 12),
@@ -1850,6 +2007,16 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
                     ),
                   ],
                 ),
+                if (!_scaleCalibrated)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 4),
+                    child: Text(FloorPlanModel.uncalibratedNotice,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: Colors.white60,
+                            fontSize: 11,
+                            fontStyle: FontStyle.italic)),
+                  ),
               ],
             ),
           ),

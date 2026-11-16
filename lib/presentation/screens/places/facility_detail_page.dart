@@ -6,6 +6,7 @@ import '../../../core/utils/facility_category.dart';
 import '../../../core/utils/navigation_preference.dart';
 import '../../../data/models/building_model.dart';
 import '../../../data/models/facility_model.dart';
+import '../../widgets/location_not_set_note.dart';
 
 class FacilityDetailPage extends StatelessWidget {
   final FacilityModel facility;
@@ -35,7 +36,7 @@ class FacilityDetailPage extends StatelessWidget {
       facility.details?.instructions ?? const [];
 
   void _navigate(BuildContext context) {
-    if (building == null) return;
+    if (!canNavigateTo(building)) return;
     final floorPart = facility.floor?.trim().isNotEmpty == true
         ? ' — Floor ${facility.floor}'
         : '';
@@ -227,10 +228,16 @@ class FacilityDetailPage extends StatelessWidget {
             ],
 
             const SizedBox(height: 24),
+            if (building != null && !building!.hasLocation) ...[
+              LocationNotSetNote(buildingName: building!.label),
+              const SizedBox(height: 12),
+            ],
             SizedBox(
               height: 52,
               child: ElevatedButton.icon(
-                onPressed: building == null ? null : () => _navigate(context),
+                onPressed: canNavigateTo(building)
+                    ? () => _navigate(context)
+                    : null,
                 icon: const Icon(Icons.directions,
                     color: AppColors.accentGold),
                 label: const Text('Navigate Here',

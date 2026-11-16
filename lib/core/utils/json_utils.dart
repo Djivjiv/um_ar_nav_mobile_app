@@ -36,6 +36,11 @@ class J {
 
   /// A row's `is_active`: false only when explicitly false — a missing
   /// column, null or unreadable value counts as active.
+  ///
+  /// The one rule for every table. Queries load all rows and filter with
+  /// [activeRows] on the device; they never use `.eq('is_active', true)`,
+  /// which drops null rows and fails on a database without the column
+  /// (test/is_active_rule_test.dart checks this).
   static bool isActiveRow(Map<String, dynamic> row) =>
       boolOr(row['is_active'], true);
 

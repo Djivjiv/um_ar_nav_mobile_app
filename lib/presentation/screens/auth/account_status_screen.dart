@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/geofence_service.dart';
 import '../../../data/models/user_profile_model.dart';
+import '../../../data/repositories/auth_repository.dart';
 import '../../bloc/auth/auth_cubit.dart';
 
 /// Title and short explanation for an account that can't use the app.
@@ -49,11 +50,15 @@ class _AccountStatusScreenState extends State<AccountStatusScreen> {
     final cubit = context.read<AuthCubit>();
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _checking = true);
-    await cubit.recheckAccess();
+    final checked = await cubit.recheckAccess();
     if (!mounted) return;
     setState(() => _checking = false);
     final state = cubit.state;
-    if (state is AuthAccountBlocked && state.access == AccountAccess.pending) {
+    if (!checked) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text(AuthRepository.profileLoadFailedMessage)));
+    } else if (state is AuthAccountBlocked &&
+        state.access == AccountAccess.pending) {
       messenger.showSnackBar(
           const SnackBar(content: Text('Not approved yet.')));
     }

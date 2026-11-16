@@ -5,26 +5,43 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../../core/config/ar_nav_config.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/utils/indoor_entrance.dart';
+import '../../../data/models/floor_plan_model.dart';
+import '../../../data/models/indoor_edge_model.dart';
+import '../../../data/repositories/floor_plan_repository.dart';
+import '../../../data/repositories/indoor_navigation_repository.dart';
+import '../../../data/repositories/outdoor_ar_repository.dart';
+import '../../../data/repositories/repository_exception.dart';
 import '../../../domain/models/ar_messages.dart';
+import '../../../domain/services/ar_network_routing.dart';
+import '../../../domain/services/unity_ar_route.dart';
 import '../../../services/unity_bridge_service.dart';
 import '../../bloc/navigation/navigation_session_logger.dart';
 import '../../bloc/navigation/outdoor_nav_cubit.dart';
 import '../../widgets/arrival_feedback.dart';
 import 'ar_navigation_screen.dart';
 
-/// AR navigation rendered by a native Unity player (outdoor GPS arrows,
-/// indoor node-based arrows) — talks to native code via
-/// [UnityBridgeService] (MethodChannel + EventChannel), NOT
+/// Shown when the outdoor route ends at a building but the destination is a
+/// room or facility inside it.
+const String scanEntranceQrMessage =
+    "You're at the building. Scan the QR code at the entrance for indoor "
+    'directions.';
+
+/// AR navigation rendered by a native Unity player — talks to native code
+/// via [UnityBridgeService] (MethodChannel + EventChannel), NOT
 /// `flutter_unity_widget` (see the `unity-ar-blocked` project memory for
 /// why that package doesn't build here).
 ///
-/// The Unity `.aar` isn't in this repo yet, so today [UnityBridgeService]
-/// always reports unavailable and this screen always shows its fallback
-/// button to the existing camera+compass [ARNavigationScreen]. Callers
-/// should check [UnityBridgeService.isAvailable] *before* pushing this
-/// screen (see `map_screen.dart` / `ar_screen.dart`) so users go straight
-/// to the working 2D/camera AR instead of hitting a dead-end detour.
+/// The trip: the outdoor `route` (AR path network nodes) is sent when Unity
+/// reports `ready`; `status` updates the distance left and ends the outdoor
+/// leg within the arrival radius; scanning an entrance QR code starts the
+/// `indoor_route` to the room or facility; `arrived` ends the trip.
+///
+/// Callers should check [UnityBridgeService.isAvailable] *before* pushing
+/// this screen (see `map_screen.dart` / `ar_screen.dart`) so users go
+/// straight to the working 2D/camera AR when there is no Unity player.
 class UnityArScreen extends StatefulWidget {
   final List<LatLng> routePoints;
   final String buildingId;
@@ -32,8 +49,14 @@ class UnityArScreen extends StatefulWidget {
   final String fromName;
   final double distanceMeters;
   final LatLng? destinationLatLng;
-  final int? floorNumber;
-  final List<ARIndoorNode>? indoorPath;
+
+  /// The room or facility inside the building (`'room'` / `'facility'`),
+  /// for the indoor route after the entrance QR code. Null when the
+  /// destination is the building itself.
+  final String? destinationType;
+  final String? destinationId;
+
+  final double arriveRadiusMeters;
 
   /// Graph node ids of [routePoints] — handed to the camera AR fallback so
   /// it can find the destination building for the AR path network.
@@ -41,6 +64,13 @@ class UnityArScreen extends StatefulWidget {
 
   /// The real bridge when null.
   final UnityBridgeService? bridge;
+
+  /// The AR path network; [OutdoorArRepository] when null.
+  final Future<ArNetwork> Function()? loadArNetwork;
+
+  /// A building's indoor map for the QR check; the floor plan, indoor and
+  /// outdoor navigation repositories when null.
+  final Future<IndoorBuildingData> Function(int buildingId)? loadIndoor;
 
   const UnityArScreen({
     super.key,
@@ -51,9 +81,12 @@ class UnityArScreen extends StatefulWidget {
     this.fromName = 'Your location',
     this.distanceMeters = 0,
     this.destinationLatLng,
-    this.floorNumber,
-    this.indoorPath,
+    this.destinationType,
+    this.destinationId,
+    this.arriveRadiusMeters = ArNavConfig.defaultArrivalRadiusMeters,
     this.routeNodeIds = const [],
+    this.loadArNetwork,
+    this.loadIndoor,
   });
 
   @override
@@ -75,6 +108,25 @@ class _UnityArScreenState extends State<UnityArScreen> {
   /// data, so these rows stay `off_route_tracked = false`.
   NavigationSessionLogger? _analytics;
 
+  /// The route Unity should show, (re)sent on every `ready`.
+  AROutgoingMessage? _route;
+
+  /// The outdoor leg ended at the building; waiting for the entrance QR.
+  bool _atBuilding = false;
+
+  /// Metres left, from Unity's last `status`.
+  double? _remainingMeters;
+
+  /// What the last QR code (or the outdoor arrival) led to.
+  String? _notice;
+
+  bool _qrBusy = false;
+
+  bool get _indoor => _route is ARIndoorRouteMessage;
+
+  bool get _goesIndoors =>
+      hasIndoorDestination(widget.destinationType, widget.destinationId);
+
   @override
   void initState() {
     super.initState();
@@ -92,33 +144,19 @@ class _UnityArScreenState extends State<UnityArScreen> {
   }
 
   Future<void> _start() async {
-    final indoorPath = widget.indoorPath;
-    final floorNumber = widget.floorNumber;
-    final bool ok;
-    if (!await _bridge.isAvailable()) {
-      ok = false;
-    } else if (indoorPath != null && floorNumber != null) {
-      final message = ARIndoorMessage(
-        buildingId: widget.buildingId,
-        floorNumber: floorNumber,
-        destinationName: widget.destinationName,
-        indoorPath: indoorPath,
-      );
-      ok = await _bridge.startIndoorNavigation(message.toJson());
-    } else {
-      final message = ARStartMessage(
-        buildingId: widget.buildingId,
-        destinationName: widget.destinationName,
-        outdoorWaypoints: widget.routePoints,
-      );
-      ok = await _bridge.startOutdoorNavigation(message.toJson());
+    var ok = false;
+    if (await _bridge.isAvailable()) {
+      final route = await _outdoorRoute();
+      if (!mounted) return;
+      _route = route;
+      ok = await _bridge.startOutdoorNavigation(route.toJson());
     }
     if (!mounted) return;
     if (ok) {
       _analytics = NavigationSessionLogger.of(
         context,
         mode: TripMode.ar,
-        totalSteps: indoorPath?.length ?? widget.routePoints.length - 1,
+        totalSteps: widget.routePoints.length - 1,
         fromNode: widget.routeNodeIds.firstOrNull ?? 'unknown',
         toNode:
             widget.routeNodeIds.lastOrNull ?? 'building:${widget.buildingId}',
@@ -135,27 +173,104 @@ class _UnityArScreenState extends State<UnityArScreen> {
     });
   }
 
-  void _onUnityEvent(Map<String, dynamic> event) {
-    final type = event['event'];
-    if (type == 'arrived') {
-      _onArrived(event);
-    } else if (type == 'qr_scanned') {
-      _onQrScanned(event);
-    } else if (type == 'error') {
-      _onError(event);
+  /// The AR path network route to the building (the camera AR screen's
+  /// [planArRoute]), else the outdoor route's own points.
+  Future<ARRouteMessage> _outdoorRoute() async {
+    ArNetwork network;
+    try {
+      final load =
+          widget.loadArNetwork ?? context.read<OutdoorArRepository>().getNetwork;
+      network = await load();
+    } catch (e) {
+      debugPrint('🎮 [UnityAR] AR network unavailable: $e');
+      network = const ArNetwork(nodes: [], edges: []);
     }
+    final plan = planArRoute(
+      nodes: network.nodes,
+      edges: network.edges,
+      fallbackRoutePoints: widget.routePoints,
+      destinationBuildingId: int.tryParse(widget.buildingId),
+    );
+    debugPrint('🎮 [UnityAR] ${plan.description}');
+    return buildOutdoorRouteMessage(
+      plan: plan,
+      networkNodes: network.nodes,
+      routePoints: widget.routePoints,
+      routeNodeIds: widget.routeNodeIds,
+      destinationName: widget.destinationName,
+      arriveRadiusMeters: widget.arriveRadiusMeters,
+    );
+  }
+
+  void _onUnityEvent(Map<String, dynamic> event) {
+    switch (parseARIncoming(event)) {
+      case ARReadyMessage():
+        _onReady();
+      case final ARStatusMessage status:
+        _onStatus(status);
+      case final ARArrivedMessage arrived:
+        _onArrived(arrived);
+      case final ARQRScannedMessage qr:
+        unawaited(_onQrScanned(qr));
+      case final ARErrorMessage error:
+        _onError(error);
+      case _:
+        debugPrint('🎮 [UnityAR] Unknown event: $event');
+    }
+  }
+
+  /// Unity (re)started: give it the current route.
+  void _onReady() {
+    final route = _route;
+    if (route == null || _arrivedAt != null) return;
+    unawaited(_bridge.send(route));
+  }
+
+  void _onStatus(ARStatusMessage status) {
+    final distance = status.distance;
+    if (_analytics == null || _arrivedAt != null || distance == null) return;
+    if (!mounted) return;
+    setState(() => _remainingMeters = distance);
+    // Unity's own `arrived` ends indoor routes: the outdoor radius is far
+    // too wide for a room.
+    if (!_indoor && distance <= widget.arriveRadiusMeters) _reachedBuilding();
   }
 
   /// Only a trip Unity really started can arrive, so this stays off while
   /// Unity is unavailable.
-  void _onArrived(Map<String, dynamic> event) {
+  void _onArrived(ARArrivedMessage message) {
+    if (_analytics == null || _arrivedAt != null) return;
+    if (!_indoor && _goesIndoors) {
+      _reachedBuilding();
+      return;
+    }
+    _finish(message.destination);
+  }
+
+  /// End of the outdoor leg: the trip ends here, unless the destination is
+  /// inside the building — then the entrance QR code takes over.
+  void _reachedBuilding() {
+    if (!_goesIndoors) {
+      _finish(null);
+      return;
+    }
+    if (_atBuilding || !mounted) return;
+    setState(() {
+      _atBuilding = true;
+      _notice = scanEntranceQrMessage;
+    });
+  }
+
+  void _finish(String? destination) {
     final trip = _analytics;
     if (trip == null || _arrivedAt != null) return;
     trip.complete();
     unawaited(_bridge.stopNavigation());
     if (!mounted) return;
     setState(() {
-      _arrivedAt = event['destination']?.toString() ?? widget.destinationName;
+      _arrivedAt = (destination == null || destination.isEmpty)
+          ? widget.destinationName
+          : destination;
     });
   }
 
@@ -177,17 +292,81 @@ class _UnityArScreenState extends State<UnityArScreen> {
     router.go('/map');
   }
 
-  void _onQrScanned(Map<String, dynamic> event) {
-    debugPrint('🎮 [UnityAR] QR scanned: $event');
-    // TODO(unity): resolve event['nodeId'] to the remaining indoor path and
-    // call _bridge.startIndoorNavigation with the next leg.
+  /// An entrance code starts the indoor route from that entrance. The text
+  /// is never trusted: the building must be the destination and the node
+  /// one of its entrances in the loaded indoor map.
+  Future<void> _onQrScanned(ARQRScannedMessage message) async {
+    if (_analytics == null || _arrivedAt != null || _qrBusy) return;
+    final qr = parseEntranceQr(message.value);
+    if (qr == null) return _say(qrUnknownMessage);
+    final destination = int.tryParse(widget.buildingId);
+    if (destination != null && qr.buildingId != destination) {
+      return _say(qrOtherBuildingMessage);
+    }
+
+    _qrBusy = true;
+    try {
+      final load = widget.loadIndoor ?? _loadIndoorFromRepositories;
+      final data = await load(qr.buildingId);
+      if (!mounted || _arrivedAt != null) return;
+      final result = planEntranceIndoorRoute(
+        qr: qr,
+        data: data,
+        destinationId: widget.destinationId,
+        destinationType: widget.destinationType,
+        destinationName: widget.destinationName,
+      );
+      final route = result.route;
+      if (route == null) return _say(result.problem!);
+
+      setState(() {
+        _route = route;
+        _atBuilding = true;
+        _remainingMeters = null;
+        _notice = 'Indoor route from ${result.entrance!.name}';
+      });
+      if (!await _bridge.sendIndoorRoute(route)) {
+        _say('Could not send the indoor route to AR.');
+      }
+    } on RepositoryException catch (e) {
+      _say(e.message);
+    } catch (e) {
+      debugPrint('🎮 [UnityAR] QR indoor route failed: $e');
+      _say(IndoorNavigationRepository.connectionErrorMessage);
+    } finally {
+      _qrBusy = false;
+    }
   }
 
-  void _onError(Map<String, dynamic> event) {
+  Future<IndoorBuildingData> _loadIndoorFromRepositories(int buildingId) async {
+    final floorRepo = context.read<FloorPlanRepository>();
+    final indoorRepo = context.read<IndoorNavigationRepository>();
+    final nav = context.read<OutdoorNavCubit>();
+    final plans = await floorRepo.getFloorsForBuilding(buildingId);
+    if (!await nav.ensureGraph()) {
+      throw RepositoryException(nav.state.error ??
+          IndoorNavigationRepository.connectionErrorMessage);
+    }
+    final floors = <FloorNodes>[];
+    final edges = <int, List<IndoorEdgeModel>>{};
+    for (final plan in plans) {
+      final id = plan.id.toString();
+      floors.add((plan: plan, nodes: await indoorRepo.getNodesForFloor(id)));
+      edges[plan.id] = await indoorRepo.getEdgesForFloor(id);
+    }
+    return IndoorBuildingData(
+        floors: floors, edgesByPlanId: edges, outdoorNodes: nav.repo.nodes);
+  }
+
+  void _say(String text) {
+    if (mounted) setState(() => _notice = text);
+  }
+
+  void _onError(ARErrorMessage message) {
     if (!mounted) return;
     setState(() {
       _initializing = false;
-      _error = event['message']?.toString() ?? 'Unity AR error.';
+      _error = message.message;
     });
   }
 
@@ -203,6 +382,8 @@ class _UnityArScreenState extends State<UnityArScreen> {
               (widget.routePoints.isNotEmpty ? widget.routePoints.last : null),
           routeNodeIds: widget.routeNodeIds,
           destinationBuildingId: int.tryParse(widget.buildingId),
+          destinationType: widget.destinationType,
+          destinationId: widget.destinationId,
         ),
       ),
     );
@@ -264,9 +445,111 @@ class _UnityArScreenState extends State<UnityArScreen> {
     );
   }
 
+  /// While Unity guides: the distance left, what the last QR code did, and
+  /// a realign button.
+  Widget _buildGuidancePanel() {
+    final remaining = _remainingMeters;
+    final route = _route;
+    final calibrated =
+        route is! ARIndoorRouteMessage || route.floorScaleCalibrated;
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.view_in_ar, color: AppColors.accentGold, size: 56),
+          const SizedBox(height: 16),
+          Text(
+            _indoor ? 'Indoor AR guidance is on' : 'AR guidance is on',
+            style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w700),
+          ),
+          if (remaining != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              '${FloorPlanModel.distanceText(remaining, calibrated: calibrated)}'
+              ' remaining',
+              style: const TextStyle(color: Colors.white70),
+            ),
+          ],
+          if (_notice != null) ...[
+            const SizedBox(height: 12),
+            Text(_notice!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white)),
+          ],
+          const SizedBox(height: 24),
+          ElevatedButton.icon(
+            onPressed: () => unawaited(_bridge.realign()),
+            icon: const Icon(Icons.center_focus_strong,
+                color: AppColors.primaryMaroon),
+            label: const Text('Realign',
+                style: TextStyle(color: AppColors.primaryMaroon)),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.accentGold),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFallbackPanel() {
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.view_in_ar_outlined,
+              color: Colors.white38, size: 56),
+          const SizedBox(height: 16),
+          Text(
+            _error ?? 'Unity AR session ended.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white70),
+          ),
+          const SizedBox(height: 24),
+          ElevatedButton.icon(
+            onPressed: _fallbackTo2D,
+            icon: const Icon(Icons.camera_alt, color: AppColors.primaryMaroon),
+            label: const Text('Continue in Camera AR',
+                style: TextStyle(color: AppColors.primaryMaroon)),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.accentGold),
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Back', style: TextStyle(color: Colors.white70)),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final arrivedAt = _arrivedAt;
+    final Widget body;
+    if (arrivedAt != null) {
+      body = _buildArrivalPanel(arrivedAt);
+    } else if (_initializing) {
+      body = const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(color: AppColors.accentGold),
+            SizedBox(height: 16),
+            Text('Initializing AR…', style: TextStyle(color: Colors.white)),
+          ],
+        ),
+      );
+    } else if (_analytics != null && _error == null) {
+      body = Center(child: _buildGuidancePanel());
+    } else {
+      body = Center(child: _buildFallbackPanel());
+    }
     return PopScope(
       canPop: true,
       child: Scaffold(
@@ -276,53 +559,7 @@ class _UnityArScreenState extends State<UnityArScreen> {
           foregroundColor: Colors.white,
           title: const Text('AR Navigation'),
         ),
-        body: arrivedAt != null
-            ? _buildArrivalPanel(arrivedAt)
-            : Center(
-          child: _initializing
-              ? const Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(color: AppColors.accentGold),
-                    SizedBox(height: 16),
-                    Text('Initializing AR…',
-                        style: TextStyle(color: Colors.white)),
-                  ],
-                )
-              : Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.view_in_ar_outlined,
-                          color: Colors.white38, size: 56),
-                      const SizedBox(height: 16),
-                      Text(
-                        _error ?? 'Unity AR session ended.',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white70),
-                      ),
-                      const SizedBox(height: 24),
-                      ElevatedButton.icon(
-                        onPressed: _fallbackTo2D,
-                        icon: const Icon(Icons.camera_alt,
-                            color: AppColors.primaryMaroon),
-                        label: const Text('Continue in Camera AR',
-                            style:
-                                TextStyle(color: AppColors.primaryMaroon)),
-                        style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.accentGold),
-                      ),
-                      const SizedBox(height: 8),
-                      TextButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: const Text('Back',
-                            style: TextStyle(color: Colors.white70)),
-                      ),
-                    ],
-                  ),
-                ),
-        ),
+        body: body,
       ),
     );
   }

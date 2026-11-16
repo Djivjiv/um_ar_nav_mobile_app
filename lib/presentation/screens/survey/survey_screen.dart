@@ -7,6 +7,7 @@ import '../../../data/models/feedback_person.dart';
 import '../../../data/models/survey_question_model.dart';
 import '../../../data/repositories/feedback_repository.dart';
 import '../../../data/repositories/survey_repository.dart';
+import '../../../data/repositories/visitor_session_repository.dart';
 import '../../bloc/auth/auth_cubit.dart';
 import '../../widgets/feedback_comment_card.dart';
 import '../../widgets/loading_skeleton.dart';
@@ -96,9 +97,13 @@ class _SurveyScreenState extends State<SurveyScreen> {
     String userType = 'visitor';
     if (auth is AuthAuthenticated) {
       userId = auth.user.id;
-      userType = auth.user.roleLabel.isEmpty ? 'student' : auth.user.roleLabel;
+      // Never empty: only an account with a role is AuthAuthenticated.
+      userType = auth.user.roleLabel;
     } else if (auth is AuthVisitor) {
-      visitorId = auth.session.id.startsWith('local-') ? null : auth.session.id;
+      visitorId =
+          auth.session.id.startsWith(VisitorSessionRepository.localPrefix)
+              ? null
+              : auth.session.id;
     }
 
     bool sent;

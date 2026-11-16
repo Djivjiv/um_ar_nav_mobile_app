@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/utils/device_utils.dart';
 import '../../../core/utils/uuid.dart';
 import '../../../data/repositories/outdoor_navigation_repository.dart';
+import '../../../data/repositories/visitor_session_repository.dart';
 import '../auth/auth_cubit.dart';
 
 /// How a trip was guided.
@@ -108,7 +109,8 @@ class NavigationSessionLogger {
       final auth = context.read<AuthCubit>().state;
       if (auth is AuthAuthenticated) {
         userId = Supabase.instance.client.auth.currentUser?.id;
-      } else if (auth is AuthVisitor && !auth.session.id.startsWith('local-')) {
+      } else if (auth is AuthVisitor &&
+          !auth.session.id.startsWith(VisitorSessionRepository.localPrefix)) {
         visitorId = auth.session.id;
       }
     } catch (e) {

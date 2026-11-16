@@ -8,8 +8,10 @@ class BuildingModel {
   final String name;
   final String? shortName;
   final String? displayName;
-  final double lat;
-  final double lng;
+
+  /// Null when the building has no position yet (see [hasLocation]).
+  final double? lat;
+  final double? lng;
   final int floorCount;
   final String? openingHours;
   final String? contact;
@@ -29,8 +31,8 @@ class BuildingModel {
     required this.name,
     this.shortName,
     this.displayName,
-    required this.lat,
-    required this.lng,
+    this.lat,
+    this.lng,
     this.floorCount = 1,
     this.openingHours,
     this.contact,
@@ -43,20 +45,26 @@ class BuildingModel {
     this.arArrivalRadiusM = ArNavConfig.defaultArrivalRadiusMeters,
   });
 
-  LatLng get location => LatLng(lat, lng);
+  /// Whether the building has a position on the map. Without one it gets
+  /// no map pin and cannot be navigated to.
+  bool get hasLocation => lat != null && lng != null;
+
+  /// The map position, or null when [hasLocation] is false.
+  LatLng? get location => hasLocation ? LatLng(lat!, lng!) : null;
 
   String get label => displayName ?? shortName ?? name;
 
   String? get firstImage => imageUrls.isNotEmpty ? imageUrls.first : null;
 
   factory BuildingModel.fromMap(Map<String, dynamic> m) {
+    final position = _position(J.dbl(m['lat']), J.dbl(m['lng']));
     return BuildingModel(
       id: J.intOr(m['id']),
       name: J.strOr(m['name'], 'Unknown Building'),
       shortName: J.str(m['short_name']),
       displayName: J.str(m['display_name']),
-      lat: J.dblOr(m['lat']),
-      lng: J.dblOr(m['lng']),
+      lat: position?.latitude,
+      lng: position?.longitude,
       floorCount: J.intOr(m['floor_count'], 1),
       openingHours: J.str(m['opening_hours']),
       contact: J.str(m['contact']),
@@ -69,6 +77,16 @@ class BuildingModel {
       arArrivalRadiusM: _positiveOr(J.dbl(m['ar_arrival_radius_m']),
           ArNavConfig.defaultArrivalRadiusMeters),
     );
+  }
+
+  /// Both coordinates, or null when either is missing, out of range or the
+  /// 0,0 placeholder older rows used for "no position".
+  static LatLng? _position(double? lat, double? lng) {
+    if (lat == null || lng == null) return null;
+    if (!lat.isFinite || !lng.isFinite) return null;
+    if (lat.abs() > 90 || lng.abs() > 180) return null;
+    if (lat == 0 && lng == 0) return null;
+    return LatLng(lat, lng);
   }
 
   static String? _nonBlank(String? s) =>

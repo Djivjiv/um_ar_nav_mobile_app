@@ -57,7 +57,8 @@ class OutdoorNavCubit extends Cubit<OutdoorNavState> {
 
   /// A start node for a trip leaving [building]: its entrance nearest
   /// [towards] (the destination), else any entrance, else the graph node
-  /// nearest the building's own position. Null when the graph is empty.
+  /// nearest the building's own position. Null when the graph is empty, or
+  /// when the building has neither entrances nor a position.
   String? startNodeForBuilding(BuildingModel building, {LatLng? towards}) {
     final entrances = _repo.nodes
         .where((n) => n.buildingId == building.id && n.isEntrance)
@@ -70,7 +71,8 @@ class OutdoorNavCubit extends Cubit<OutdoorNavState> {
           .compareTo(distance.as(LengthUnit.Meter, b.point, towards)));
       return entrances.first.id;
     }
-    return _repo.nearestNode(building.lat, building.lng)?.id;
+    final at = building.location;
+    return at == null ? null : _repo.nearestNode(at.latitude, at.longitude)?.id;
   }
 
   void setFrom(NavEndpoint endpoint) => emit(state.copyWith(from: endpoint));

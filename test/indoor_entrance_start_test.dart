@@ -34,8 +34,14 @@ import 'support/visitor_fakes.dart';
 
 const buildingId = 1;
 
-FloorPlanModel floor(int number) =>
-    FloorPlanModel(id: number * 10, buildingId: buildingId, floorNumber: number);
+/// A calibrated floor: step distances read "10m", not "about 10m" (the
+/// uncalibrated case: group 'an uncalibrated floor' below).
+FloorPlanModel floor(int number, {double? metersPerPixel = 0.05}) =>
+    FloorPlanModel(
+        id: number * 10,
+        buildingId: buildingId,
+        floorNumber: number,
+        metersPerPixel: metersPerPixel);
 
 IndoorNodeModel indoor(
   String id,
@@ -1110,6 +1116,28 @@ void main() {
 
       expect(find.text('Start from: East Door'), findsOneWidget);
       expect(find.text('Go straight for 10m'), findsWidgets);
+    });
+  });
+
+  group('an uncalibrated floor', () {
+    testWidgets('keeps the fallback scale but says "about" and why',
+        (tester) async {
+      await pumpTrip(tester,
+          route: arrivalRoute(arrivedAt: 'out_b'),
+          floors: [floor(1, metersPerPixel: null)]);
+
+      // Same 0.05 m/px fallback distance as a calibrated 0.05 floor.
+      expect(find.text('Go straight for about 10m'), findsWidgets);
+      expect(find.text('Go straight for 10m'), findsNothing);
+      expect(find.textContaining('about'), findsWidgets);
+      expect(find.text(FloorPlanModel.uncalibratedNotice), findsOneWidget);
+    });
+
+    testWidgets('a calibrated floor shows plain metres and no notice',
+        (tester) async {
+      await pumpTrip(tester, route: arrivalRoute(arrivedAt: 'out_b'));
+      expect(find.text('Go straight for 10m'), findsWidgets);
+      expect(find.text(FloorPlanModel.uncalibratedNotice), findsNothing);
     });
   });
 }
