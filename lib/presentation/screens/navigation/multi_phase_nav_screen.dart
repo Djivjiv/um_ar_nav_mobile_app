@@ -21,6 +21,7 @@ import '../../../data/repositories/floor_plan_repository.dart';
 import '../../../data/repositories/indoor_navigation_repository.dart';
 import '../../../data/repositories/repository_exception.dart';
 import '../../../domain/services/ar_route_geometry.dart';
+import '../../../domain/services/indoor_steps.dart';
 import '../../../domain/services/dijkstra_service.dart';
 import '../../../domain/services/indoor_text_steps.dart';
 import '../../../domain/services/off_route_tracker.dart';
@@ -675,7 +676,10 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
 
     // One Dijkstra sweep from the start; reused to score every candidate end.
     final dij = DijkstraService.indoorDistances(
-        nodes: nodes, edges: edges, fromId: start.id);
+        nodes: nodes,
+        edges: edges,
+        fromId: start.id,
+        metersPerPixel: plan.effectiveMetersPerPixel);
 
     void unreachable() {
       debugPrint('❌ Indoor destination unreachable — check that the nodes '
@@ -800,14 +804,20 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
       final start = _originStartNode(startNodes);
       if (start == null) return _startNotFoundMessage;
       final fromStart = DijkstraService.indoorDistances(
-          nodes: startNodes, edges: startEdges, fromId: start.id);
+          nodes: startNodes,
+          edges: startEdges,
+          fromId: start.id,
+          metersPerPixel: _startPlan!.effectiveMetersPerPixel);
 
       // Destination-floor cost: transport node → nearest room candidate.
       final destCost = <String, double>{};
       double costFromTransport(IndoorNodeModel n) => destCost.putIfAbsent(n.id,
           () {
             final dij = DijkstraService.indoorDistances(
-                nodes: destNodes, edges: destEdges, fromId: n.id);
+                nodes: destNodes,
+                edges: destEdges,
+                fromId: n.id,
+                metersPerPixel: _destPlan!.effectiveMetersPerPixel);
             if (dij == null) return double.infinity;
             var best = double.infinity;
             for (final c in roomCandidates) {
@@ -876,15 +886,15 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
 
       String newDir;
       if (i < pathPoints.length - 1) {
-        final b1 = _pixelBearing(pathPoints[i - 1], pathPoints[i]);
-        final b2 = _pixelBearing(pathPoints[i], pathPoints[i + 1]);
-        newDir = _pixelDirection(b1, b2);
+        final b1 = pixelBearing(pathPoints[i - 1], pathPoints[i]);
+        final b2 = pixelBearing(pathPoints[i], pathPoints[i + 1]);
+        newDir = pixelDirection(b1, b2);
       } else {
         newDir = 'arrive';
       }
 
       final dirChanged = newDir != 'straight' && newDir != currentDir;
-      final tooLong = segmentDist > 200;
+      final tooLong = segmentDist > indoorMaxStepPixels;
       final isLast = i == pathPoints.length - 1;
 
       if (dirChanged || tooLong || isLast) {
@@ -896,7 +906,9 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
           walkText: distMeters >= 1
               ? _buildIndoorText(currentDir, segmentDist, distMeters, false)
               : null,
-          directionIcon: _indoorIcon(isLast ? 'arrive' : currentDir),
+          directionIcon: isLast && _leadsToNextFloor
+              ? (_transport == 'elevator' ? Icons.elevator : Icons.stairs)
+              : _indoorIcon(isLast ? 'arrive' : currentDir),
           distancePixels: segmentDist,
           distanceMeters: distMeters,
           fromPoint: pathPoints[segmentStart],
@@ -912,31 +924,21 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
     return instructions;
   }
 
-  double _pixelBearing(Offset from, Offset to) =>
-      math.atan2(to.dy - from.dy, to.dx - from.dx) * 180 / math.pi;
+  /// The floor being walked is the start floor of a two-floor trip: its
+  /// route ends at the stairs / elevator, not at the destination.
+  bool get _leadsToNextFloor => _needsTwoFloors && _indoorFloorStep == 0;
 
-  String _pixelDirection(double b1, double b2) {
-    var diff = b2 - b1;
-    while (diff > 180) {
-      diff -= 360;
-    }
-    while (diff < -180) {
-      diff += 360;
-    }
-    if (diff.abs() < 20) return 'straight';
-    if (diff.abs() > 150) return 'uturn';
-    if (diff > 90) return 'sharp_right';
-    if (diff > 30) return 'right';
-    if (diff > 20) return 'slight_right';
-    if (diff < -90) return 'sharp_left';
-    if (diff < -30) return 'left';
-    if (diff < -20) return 'slight_left';
-    return 'straight';
-  }
+  String get _transport =>
+      _route.selectedTransport == 'elevator' ? 'elevator' : 'stairs';
 
   String _buildIndoorText(
       String dir, double pixels, double meters, bool isLast) {
-    if (isLast) return 'You have arrived!';
+    if (isLast) {
+      return _leadsToNextFloor
+          ? takeTransportStep(_transport,
+              fromFloor: _originFloor, toFloor: _route.destFloor)
+          : 'You have arrived!';
+    }
     final distStr = meters >= 1
         ? FloorPlanModel.distanceText(meters, calibrated: _scaleCalibrated)
         : '${pixels.toStringAsFixed(0)} steps';
@@ -1826,6 +1828,8 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
   Widget _indoorDirectionCard() {
     final step = _instructions[_currentStep.clamp(0, _instructions.length - 1)];
     final isLastStep = _isFinalIndoorStep;
+    // The start floor's last step goes to the stairs / elevator: not arrival.
+    final arrives = isLastStep && !_leadsToNextFloor;
     final next = !isLastStep && _currentStep < _instructions.length - 1
         ? _instructions[_currentStep + 1]
         : null;
@@ -1856,7 +1860,7 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
               children: [
                 Icon(step.directionIcon,
                     size: 48,
-                    color: isLastStep
+                    color: arrives
                         ? AppColors.successGreen
                         : AppColors.primaryMaroon),
                 const SizedBox(height: 8),
@@ -1866,7 +1870,7 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
                         color: AppColors.textPrimary)),
-                if (isLastStep && _route.destRoomName != null) ...[
+                if (arrives && _route.destRoomName != null) ...[
                   const SizedBox(height: 4),
                   Text(_route.destRoomName!,
                       textAlign: TextAlign.center,
@@ -2201,15 +2205,12 @@ class _MultiPhaseNavScreenState extends State<MultiPhaseNavScreen> {
   /// This floor's route as written steps, from the same [_instructions] the
   /// 2D screen steps through.
   List<String> _textSteps() {
-    final toNextFloor = _needsTwoFloors && _indoorFloorStep == 0;
-    final transport =
-        _route.selectedTransport == 'elevator' ? 'elevator' : 'stairs';
     return indoorTextSteps(
       steps: [for (final s in _instructions) s.instructionText],
       lastWalk: _instructions.isEmpty ? null : _instructions.last.walkText,
       landmarks: _stepLandmarks,
-      finish: toNextFloor
-          ? changeFloorStep(transport, _route.destFloor)
+      finish: _leadsToNextFloor
+          ? changeFloorStep(_transport, _route.destFloor)
           : arrivalStep(_route.destRoomName),
     );
   }

@@ -15,7 +15,6 @@ import 'repositories/building_repository.dart';
 import 'repositories/facility_repository.dart';
 import 'repositories/floor_plan_repository.dart';
 import 'repositories/indoor_navigation_repository.dart';
-import 'repositories/outdoor_ar_repository.dart';
 import 'repositories/outdoor_navigation_repository.dart';
 import 'repositories/paging.dart';
 import 'repositories/room_repository.dart';
@@ -37,7 +36,6 @@ class OfflineSync {
     required this.floorPlans,
     required this.indoor,
     required this.outdoor,
-    required this.outdoorAr,
     required this.about,
     required this.survey,
     SupabaseClient? client,
@@ -57,7 +55,6 @@ class OfflineSync {
   final FloorPlanRepository floorPlans;
   final IndoorNavigationRepository indoor;
   final OutdoorNavigationRepository outdoor;
-  final OutdoorArRepository outdoorAr;
   final AboutRepository about;
   final SurveyRepository survey;
 
@@ -131,7 +128,6 @@ class OfflineSync {
       // Repository loads save their own copies on success.
       await step('buildings', () => buildings.getBuildings(forceRefresh: true));
       await step('outdoor graph', () => outdoor.loadGraph(forceRefresh: true));
-      await step('AR network', () => outdoorAr.getNetwork(forceRefresh: true));
       await step('about', about.getAbout);
       await step('survey questions', survey.getQuestions);
       // Grouped copies are saved only from live data, never re-stamped from

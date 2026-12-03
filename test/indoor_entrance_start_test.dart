@@ -694,6 +694,26 @@ void main() {
         expect(find.text(VisitorText.indoorMessage), findsNothing);
       });
 
+      testWidgets(
+          'the last 2D step on the start floor takes the stairs, not arrival',
+          (tester) async {
+        await tripToFloor3(
+          tester,
+          SeededAuthCubit(
+            state: const AuthAuthenticated(UserProfileModel(
+                id: 'u1', role: 'student', isVerified: true)),
+          ),
+        );
+
+        await nextUntil(tester, 'Go to Floor 3 ►');
+        expect(find.text('Go to Floor 3 ►'), findsOneWidget);
+        // The step card and the bottom panel both show it.
+        expect(find.text('Take the stairs up to Floor 3'), findsWidgets);
+        expect(find.text('You have arrived!'), findsNothing);
+        expect(find.byIcon(Icons.stairs), findsOneWidget);
+        expect(find.byIcon(Icons.location_on), findsNothing);
+      });
+
       late FeedbackWorld world;
       setUp(() async {
         await FeedbackWorld.resetPhone();

@@ -21,7 +21,7 @@ class FakeUnityBridge implements UnityBridgeService {
 
   final controller = StreamController<Map<String, dynamic>>.broadcast();
 
-  /// Launches: the map handed to start*Navigation.
+  /// Launches: the map handed to startIndoorNavigation.
   final launches = <Map<String, dynamic>>[];
 
   /// Messages sent to the player, as the decoded JSON Unity would receive.
@@ -38,12 +38,6 @@ class FakeUnityBridge implements UnityBridgeService {
   Stream<Map<String, dynamic>> get events => controller.stream;
   @override
   Future<bool> isAvailable() async => available;
-  @override
-  Future<bool> startOutdoorNavigation(Map<String, dynamic> data) async {
-    launches.add(data);
-    return available;
-  }
-
   @override
   Future<bool> startIndoorNavigation(Map<String, dynamic> data) async {
     launches.add(data);
@@ -63,8 +57,6 @@ class FakeUnityBridge implements UnityBridgeService {
     return true;
   }
 
-  @override
-  Future<bool> sendRoute(ARRouteMessage route) => send(route);
   @override
   Future<bool> sendIndoorRoute(ARIndoorRouteMessage route) => send(route);
   @override

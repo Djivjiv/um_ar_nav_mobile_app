@@ -1,0 +1,15 @@
+{
+  "n1791108967311": {
+    "name": "BE_1stStairs_F1-F2",
+    "downNodeId": "n1791110074617",
+    "floorHeightCm": 500,
+    "flightWidthCm": 172,
+    "gapCm": 121,
+    "leg1Heading": "east",
+    "legs": [
+      {"steps": 13, "treadCm": 30, "riserCm": 17.9, "turn": "left", "landingDepthCm": 209, "landingWidthCm": 170},
+      {"steps": 8, "treadCm": 30, "riserCm": 17.9, "turn": "uturn_left", "landingDepthCm": 221, "landingWidthCm": 465},
+      {"steps": 7, "treadCm": 30, "riserCm": 17.9, "turn": "arrive"}
+    ]
+  }
+}

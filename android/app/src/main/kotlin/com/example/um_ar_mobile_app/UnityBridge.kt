@@ -37,7 +37,7 @@ import java.lang.ref.WeakReference
 object UnityBridge : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
     private const val METHOD_CHANNEL = "com.um.arnav/unity"
     private const val EVENT_CHANNEL = "com.um.arnav/unity_events"
-    private const val UNITY_ACTIVITY_CLASS = "com.unity3d.player.UnityPlayerActivity"
+    private const val UNITY_ACTIVITY_CLASS = "com.unity3d.player.UnityPlayerGameActivity"
     private const val UNITY_PLAYER_CLASS = "com.unity3d.player.UnityPlayer"
     private const val UNITY_GAME_OBJECT = "FlutterBridge"
     private const val UNITY_METHOD = "OnFlutterMessage"

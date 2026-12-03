@@ -6,8 +6,12 @@ plugins {
 
 android {
     namespace = "com.example.um_ar_mobile_app"
+    // compileSdk 36 and NDK r27c (27.2.12479018) match the Unity export in
+    // android/unityLibrary/build.gradle. The NDK is the one bundled with the
+    // Unity editor (unity.androidNdkPath in gradle.properties).
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    ndkVersion = "27.2.12479018"
+    providers.gradleProperty("unity.androidNdkPath").orNull?.let { ndkPath = it }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -19,10 +23,15 @@ android {
         applicationId = "com.example.um_ar_mobile_app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        // The Unity export requires minSdk 34 (Android 14) and ships
+        // native code for arm64-v8a only.
+        minSdk = 34
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     buildTypes {

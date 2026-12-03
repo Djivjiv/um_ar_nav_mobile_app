@@ -61,7 +61,8 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
         _loading = false;
       });
       if (initial != null) {
-        context.read<IndoorNavCubit>().loadFloor(initial.id.toString());
+        context.read<IndoorNavCubit>().loadFloor(initial.id.toString(),
+            metersPerPixel: initial.effectiveMetersPerPixel);
       }
     } catch (e) {
       if (!mounted) return;
@@ -74,7 +75,8 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
 
   void _selectFloor(FloorPlanModel f) {
     setState(() => _current = f);
-    context.read<IndoorNavCubit>().loadFloor(f.id.toString());
+    context.read<IndoorNavCubit>().loadFloor(f.id.toString(),
+        metersPerPixel: f.effectiveMetersPerPixel);
   }
 
   void _onNodeTap(IndoorNodeModel node) {

@@ -6,10 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:latlong2/latlong.dart';
 import 'package:um_ar_mobile_app/core/config/app_config.dart';
 import 'package:um_ar_mobile_app/core/utils/screen_capture.dart';
-import 'package:um_ar_mobile_app/presentation/screens/ar/ar_navigation_screen.dart';
 import 'package:um_ar_mobile_app/presentation/widgets/dev_coordinate_panel.dart';
 
 const clockChannel = MethodChannel('com.um.arnav/clock');
@@ -295,65 +293,6 @@ void main() {
 
         await tester.pumpWidget(const SizedBox());
       });
-    });
-  });
-
-  group('the real AR screen', () {
-    const compass = EventChannel('hemanthraj/flutter_compass');
-    const accelerometer =
-        EventChannel('dev.fluttercommunity.plus/sensors/accelerometer');
-    const gpsUpdates = EventChannel('flutter.baseflow.com/geolocator_updates_android');
-
-    setUp(() {
-      for (final channel in [compass, accelerometer, gpsUpdates]) {
-        messenger.setMockStreamHandler(
-            channel, MockStreamHandler.inline(onListen: (_, _) {}));
-      }
-    });
-    tearDown(() {
-      for (final channel in [compass, accelerometer, gpsUpdates]) {
-        messenger.setMockStreamHandler(channel, null);
-      }
-    });
-
-    Future<void> pumpAr(WidgetTester tester, {required bool devTools}) async {
-      await tester.pumpWidget(MaterialApp(
-        home: ARNavigationScreen(
-          routePoints: const <LatLng>[],
-          fromName: 'Gate',
-          toName: 'Library',
-          distanceMeters: 0,
-          destinationLatLng: const LatLng(7.06, 125.59),
-          devTools: devTools,
-        ),
-      ));
-      await tester.pump();
-    }
-
-    testWidgets('flag on: the panel shows and long-press opens tuning',
-        (tester) async {
-      await pumpAr(tester, devTools: true);
-
-      expect(find.byType(DevCoordinatePanel), findsOneWidget);
-
-      await tester.longPress(find.text('Library').first);
-      await tester.pump();
-      expect(find.textContaining('GPS acc'), findsOneWidget);
-
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('flag off: no panel, and long-press does nothing',
-        (tester) async {
-      await pumpAr(tester, devTools: false);
-
-      expect(find.byType(DevCoordinatePanel), findsNothing);
-
-      await tester.longPress(find.text('Library').first, warnIfMissed: false);
-      await tester.pump();
-      expect(find.textContaining('GPS acc'), findsNothing);
-
-      await tester.pumpWidget(const SizedBox());
     });
   });
 }

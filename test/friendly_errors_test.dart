@@ -15,7 +15,6 @@ import 'package:um_ar_mobile_app/data/repositories/building_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/facility_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/floor_plan_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/indoor_navigation_repository.dart';
-import 'package:um_ar_mobile_app/data/repositories/outdoor_ar_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/outdoor_navigation_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/repository_exception.dart';
 import 'package:um_ar_mobile_app/data/repositories/room_repository.dart';
@@ -131,8 +130,6 @@ void main() {
         () => IndoorNavigationRepository(client, cache).getEdgesForFloor('1'));
     expectFriendly('campus map', 'Could not load the campus map.',
         () => OutdoorNavigationRepository(client, cache).loadGraph());
-    expectFriendly('AR path network', 'Could not load the AR path network.',
-        () => OutdoorArRepository(client, cache).getNetwork());
 
     // Rooms and facilities first check which are closed; either friendly
     // message is fine, raw text is not.

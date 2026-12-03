@@ -115,19 +115,37 @@ void main() {
     Map<String, dynamic> sentJson(int i) =>
         jsonDecode(calls[i].arguments as String) as Map<String, dynamic>;
 
-    test('sendRoute sends the route JSON through sendToUnity', () async {
+    test('startIndoorNavigation opens Unity through the native call',
+        () async {
       native(unity: true);
-      const route = ARRouteMessage(
-        nodes: [ARRouteNode(id: 'a', lat: 7.1, lng: 125.6, label: 'Gate')],
-        destinationName: 'Library',
-        arriveRadiusMeters: 8,
-      );
 
-      expect(await UnityBridgeService.instance.sendRoute(route), isTrue);
+      expect(
+          await UnityBridgeService.instance
+              .startIndoorNavigation(const <String, dynamic>{}),
+          isTrue);
 
-      expect(calls.single.method, 'sendToUnity');
-      expect(calls.single.arguments, isA<String>());
-      expect(sentJson(0), route.toJson());
+      expect(calls.single.method, 'startIndoorNavigation');
+    });
+
+    test('the app has no outdoor AR sender left', () {
+      final sources = Directory('lib')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.dart'))
+          .map((f) => (f.path, f.readAsStringSync()));
+      for (final (path, text) in sources) {
+        for (final banned in [
+          'startOutdoorNavigation(',
+          'sendRoute(',
+          'ARRouteMessage',
+          'ARRouteNode',
+          "'route'",
+          'OutdoorArRepository',
+          'planArRoute',
+        ]) {
+          expect(text, isNot(contains(banned)), reason: '$banned in $path');
+        }
+      }
     });
 
     test('sendIndoorRoute, clear and realign', () async {
@@ -137,7 +155,9 @@ void main() {
         floor: 1,
         metersPerPixel: 0.05,
         floorScaleCalibrated: false,
-        nodes: [ARIndoorNode(id: 'E1', x: 1, y: 2, floor: 1)],
+        destinationName: 'Room 101',
+        arriveRadiusMeters: 3.0,
+        nodes: [ARIndoorNode(id: 'E1', x: 1, y: 2, xm: 0.05, ym: 0.1, floor: 1)],
       );
       final bridge = UnityBridgeService.instance;
 

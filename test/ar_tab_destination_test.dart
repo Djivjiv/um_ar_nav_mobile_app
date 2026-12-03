@@ -4,21 +4,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:geolocator/geolocator.dart';
+import 'package:um_ar_mobile_app/core/utils/indoor_entrance.dart';
 import 'package:um_ar_mobile_app/data/models/building_model.dart';
-import 'package:um_ar_mobile_app/data/models/facility_model.dart';
+import 'package:um_ar_mobile_app/data/models/indoor_node_model.dart';
 import 'package:um_ar_mobile_app/data/models/outdoor_edge_model.dart';
 import 'package:um_ar_mobile_app/data/models/outdoor_node_model.dart';
 import 'package:um_ar_mobile_app/data/models/room_model.dart';
 import 'package:um_ar_mobile_app/data/repositories/building_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/facility_repository.dart';
-import 'package:um_ar_mobile_app/data/repositories/outdoor_ar_repository.dart';
+import 'package:um_ar_mobile_app/data/repositories/indoor_navigation_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/outdoor_navigation_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/room_repository.dart';
 import 'package:um_ar_mobile_app/presentation/bloc/navigation/outdoor_nav_cubit.dart';
-import 'package:um_ar_mobile_app/presentation/screens/ar/ar_navigation_screen.dart';
+import 'package:um_ar_mobile_app/presentation/bloc/search/search_cubit.dart';
 import 'package:um_ar_mobile_app/presentation/screens/ar/ar_screen.dart';
-import 'package:um_ar_mobile_app/presentation/widgets/ar_info_card.dart';
+import 'package:um_ar_mobile_app/presentation/screens/ar/indoor_ar_data.dart';
+import 'package:um_ar_mobile_app/presentation/screens/ar/test_start_node_picker.dart';
+import 'package:um_ar_mobile_app/presentation/screens/ar/unity_ar_screen.dart';
+import 'package:um_ar_mobile_app/presentation/widgets/route_info_panel.dart';
+import 'package:um_ar_mobile_app/services/ar_permissions.dart';
+
+import 'support/unity_fakes.dart';
 
 const buildingId = 5;
 const hallLat = 7.0670;
@@ -30,20 +36,6 @@ const hall = BuildingModel(
   lat: hallLat,
   lng: hallLng,
   description: ['The building'],
-);
-
-const room = RoomModel(
-  id: 7,
-  buildingId: buildingId,
-  roomName: 'Room 301',
-  description: 'The room',
-);
-
-const facility = FacilityModel(
-  id: 9,
-  buildingId: buildingId,
-  roomName: 'Clinic',
-  description: ['The clinic'],
 );
 
 class FakeOutdoor implements OutdoorNavigationRepository {
@@ -66,87 +58,42 @@ class FakeOutdoor implements OutdoorNavigationRepository {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class FakeAr implements OutdoorArRepository {
+/// Camera and location already allowed: no permission dialog.
+class AllowedPermissions extends ArPermissions {
+  const AllowedPermissions();
   @override
-  Future<ArNetwork> getNetwork({bool forceRefresh = false}) async =>
-      const ArNetwork(nodes: [], edges: []);
+  Future<ArPermission> camera() async => ArPermission.granted;
   @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class FakeBuildings implements BuildingRepository {
-  @override
-  Future<List<BuildingModel>> getBuildings({bool forceRefresh = false}) async =>
-      const [hall];
-  @override
-  Future<BuildingModel?> getBuildingById(int id) async => hall;
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class FakeRooms implements RoomRepository {
-  @override
-  Future<List<RoomModel>> getRoomsForBuilding(int buildingId) async =>
-      const [room];
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class FakeFacilities implements FacilityRepository {
-  @override
-  Future<List<FacilityModel>> getFacilitiesForBuilding(int buildingId) async =>
-      const [facility];
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-/// Fixes beside the building, too far from the route's end to arrive. The
-/// first can beat the destination lookup, as on a phone; the next ones settle.
-class FakeGps extends GeolocatorPlatform {
-  @override
-  Stream<Position> getPositionStream({LocationSettings? locationSettings}) =>
-      Stream.periodic(
-        const Duration(milliseconds: 200),
-        (_) => Position(
-          latitude: hallLat,
-          longitude: hallLng,
-          timestamp: DateTime.utc(2026, 11, 1),
-          accuracy: 5,
-          altitude: 0,
-          altitudeAccuracy: 0,
-          heading: 0,
-          headingAccuracy: 0,
-          speed: 0,
-          speedAccuracy: 0,
-        ),
-      );
+  Future<ArPermission> location() async => ArPermission.granted;
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-
-  const compass = EventChannel('hemanthraj/flutter_compass');
-  const accelerometer =
-      EventChannel('dev.fluttercommunity.plus/sensors/accelerometer');
   const unity = MethodChannel('com.um.arnav/unity');
-  final realGps = GeolocatorPlatform.instance;
+  const unityEvents = EventChannel('com.um.arnav/unity_events');
+  final realPermissions = ArPermissions.instance;
+  late List<MethodCall> unityCalls;
+
+  void unityInstalled(bool installed) {
+    messenger.setMockMethodCallHandler(unity, (call) async {
+      unityCalls.add(call);
+      return installed;
+    });
+  }
 
   setUp(() {
-    GeolocatorPlatform.instance = FakeGps();
-    messenger.setMockMethodCallHandler(unity, (_) async => false);
-    for (final channel in [compass, accelerometer]) {
-      messenger.setMockStreamHandler(
-          channel, MockStreamHandler.inline(onListen: (_, _) {}));
-    }
+    unityCalls = [];
+    ArPermissions.instance = const AllowedPermissions();
+    unityInstalled(true);
+    messenger.setMockStreamHandler(
+        unityEvents, MockStreamHandler.inline(onListen: (_, _) {}));
   });
   tearDown(() {
-    GeolocatorPlatform.instance = realGps;
+    ArPermissions.instance = realPermissions;
     messenger.setMockMethodCallHandler(unity, null);
-    for (final channel in [compass, accelerometer]) {
-      messenger.setMockStreamHandler(channel, null);
-    }
+    messenger.setMockStreamHandler(unityEvents, null);
   });
 
   OutdoorNavCubit cubit() => OutdoorNavCubit(FakeOutdoor());
@@ -162,38 +109,35 @@ void main() {
         toBuildingId: buildingId,
       );
 
-  /// Opens AR from the real AR tab, as a user would.
-  Future<void> openFromTab(WidgetTester tester, OutdoorNavCubit nav) async {
-    await tester.pumpWidget(MultiRepositoryProvider(
-      providers: [
-        RepositoryProvider<OutdoorArRepository>.value(value: FakeAr()),
-        RepositoryProvider<BuildingRepository>.value(value: FakeBuildings()),
-        RepositoryProvider<RoomRepository>.value(value: FakeRooms()),
-        RepositoryProvider<FacilityRepository>.value(value: FakeFacilities()),
-      ],
-      child: BlocProvider<OutdoorNavCubit>.value(
-        value: nav,
-        child: const MaterialApp(home: ArScreen()),
+  SearchCubit search(BuildContext _) => SearchCubit(SearchBuildings(),
+      SearchRooms(), SearchIndoor(), SearchFacilities(), Duration.zero);
+
+  Future<void> showTab(WidgetTester tester, OutdoorNavCubit nav,
+      {IndoorLoader? loadIndoor, bool allowTestStartNode = false}) async {
+    await tester.pumpWidget(BlocProvider<OutdoorNavCubit>.value(
+      value: nav,
+      child: MaterialApp(
+        home: ArScreen(
+          loadIndoor: loadIndoor ?? (_) async => qrBuilding(),
+          createSearch: search,
+          allowTestStartNode: allowTestStartNode,
+        ),
       ),
     ));
     await tester.pump();
-
-    await tester.tap(find.byType(ElevatedButton));
-    for (var i = 0; i < 12; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
   }
 
-  ARNavigationScreen arScreen(WidgetTester tester) =>
-      tester.widget<ARNavigationScreen>(find.byType(ARNavigationScreen));
-
-  String? cardTitle(WidgetTester tester) =>
-      tester.widget<ArInfoCard>(find.byType(ArInfoCard)).info.title;
+  ElevatedButton button(WidgetTester tester, String label) =>
+      tester.widget(find.ancestor(
+          of: find.text(label), matching: find.byType(ElevatedButton)));
 
   Future<void> close(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
   }
+
+  UnityArScreen unityScreen(WidgetTester tester) =>
+      tester.widget<UnityArScreen>(find.byType(UnityArScreen));
 
   group('the route remembers the place picked', () {
     test('a room', () async {
@@ -235,66 +179,306 @@ void main() {
     });
   });
 
-  group('AR opened from the AR tab', () {
-    testWidgets('a room trip shows the room card', (tester) async {
-      final nav = cubit();
-      await routeTo(nav, 'room', '7');
-
-      await openFromTab(tester, nav);
-
-      expect(arScreen(tester).destinationType, 'room');
-      expect(arScreen(tester).destinationId, '7');
-      expect(arScreen(tester).destinationBuildingId, buildingId);
-      expect(cardTitle(tester), 'Room 301');
-
-      await close(tester);
-    });
-
-    testWidgets('a facility trip shows the facility card', (tester) async {
-      final nav = cubit();
-      await routeTo(nav, 'facility', '9');
-
-      await openFromTab(tester, nav);
-
-      expect(cardTitle(tester), 'Clinic');
-
-      await close(tester);
-    });
-
-    testWidgets('a building trip still shows the building card',
+  group('the AR tab: destination', () {
+    testWidgets('no route and nothing picked: both starts are off',
         (tester) async {
       final nav = cubit();
+      addTearDown(nav.close);
+      await showTab(tester, nav);
+
+      expect(button(tester, scanEntranceQrLabel).onPressed, isNull);
+      expect(button(tester, chooseEntranceLabel).onPressed, isNull);
+      expect(find.text(indoorArNeedsRoomMessage), findsOneWidget);
+      expect(find.text(chooseDestinationLabel), findsOneWidget);
+    });
+
+    testWidgets('a building route is not a destination for indoor AR',
+        (tester) async {
+      final nav = cubit();
+      addTearDown(nav.close);
       await routeTo(nav, 'building', '$buildingId');
+      await showTab(tester, nav);
 
-      await openFromTab(tester, nav);
-
-      expect(cardTitle(tester), 'Annex Hall');
-
-      await close(tester);
+      expect(button(tester, scanEntranceQrLabel).onPressed, isNull);
     });
 
-    testWidgets('a route to a building from its detail screen has no place',
+    testWidgets('a room picked by search, with no route planned',
         (tester) async {
       final nav = cubit();
-      await nav.findRouteBetween(fromNodeId: 'a', toNodeId: 'b');
+      addTearDown(nav.close);
+      await showTab(tester, nav);
 
-      await openFromTab(tester, nav);
+      await tester.tap(find.text(chooseDestinationLabel));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '301');
+      await tester.pumpAndSettle();
+      expect(find.text('Room 301'), findsOneWidget);
+      // Buildings are not offered: indoor AR needs a room or facility.
+      expect(find.text('Annex Hall'), findsNothing);
 
-      expect(arScreen(tester).destinationType, isNull);
-      expect(arScreen(tester).destinationId, isNull);
+      await tester.tap(find.text('Room 301'));
+      await tester.pumpAndSettle();
 
+      expect(find.text('Room 301'), findsOneWidget);
+      expect(find.text(changeDestinationLabel), findsOneWidget);
+      await tester.tap(find.text(scanEntranceQrLabel));
+      await tester.pumpAndSettle();
+
+      final screen = unityScreen(tester);
+      expect(screen.buildingId, '$buildingId');
+      expect(screen.destinationType, 'room');
+      expect(screen.destinationId, '7');
+      expect(screen.destinationName, 'Room 301');
+      expect(screen.startEntranceNodeId, isNull);
       await close(tester);
     });
 
-    testWidgets('with no route, the compass gets no place', (tester) async {
+    testWidgets('a facility picked by search', (tester) async {
       final nav = cubit();
+      addTearDown(nav.close);
+      await showTab(tester, nav);
 
-      await openFromTab(tester, nav);
+      await tester.tap(find.text(chooseDestinationLabel));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'clinic');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clinic'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(scanEntranceQrLabel));
+      await tester.pumpAndSettle();
 
-      expect(arScreen(tester).destinationType, isNull);
-      expect(arScreen(tester).destinationId, isNull);
+      expect(unityScreen(tester).destinationType, 'facility');
+      expect(unityScreen(tester).destinationId, '9');
+      await close(tester);
+    });
 
+    testWidgets('a picked place wins over the route', (tester) async {
+      final nav = cubit();
+      addTearDown(nav.close);
+      await routeTo(nav, 'facility', '9');
+      await showTab(tester, nav);
+
+      await tester.tap(find.text(changeDestinationLabel));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '301');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Room 301'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(scanEntranceQrLabel));
+      await tester.pumpAndSettle();
+
+      expect(unityScreen(tester).destinationId, '7');
+      await close(tester);
+    });
+
+    testWidgets("the Map tab's room route still works", (tester) async {
+      final nav = cubit();
+      addTearDown(nav.close);
+      await routeTo(nav, 'room', '7');
+      await showTab(tester, nav);
+
+      await tester.tap(find.text(scanEntranceQrLabel));
+      await tester.pumpAndSettle();
+
+      expect(unityScreen(tester).destinationType, 'room');
+      expect(unityScreen(tester).destinationId, '7');
+      expect(unityCalls.map((c) => c.method),
+          containsAllInOrder(['isUnityAvailable', 'startIndoorNavigation']));
+      expect(unityCalls.map((c) => c.method),
+          isNot(contains('startOutdoorNavigation')));
       await close(tester);
     });
   });
+
+  group('the AR tab: start', () {
+    testWidgets('Choose my entrance lists the linked entrances, no QR',
+        (tester) async {
+      final nav = cubit();
+      addTearDown(nav.close);
+      await routeTo(nav, 'room', '101');
+      await showTab(tester, nav);
+
+      await tester.tap(find.text(chooseEntranceLabel));
+      await tester.pumpAndSettle();
+      expect(find.text(chooseEntranceTitle), findsOneWidget);
+      expect(find.text('Main Entrance'), findsOneWidget);
+
+      await tester.tap(find.text('Main Entrance'));
+      await tester.pumpAndSettle();
+
+      expect(unityScreen(tester).startEntranceNodeId, 'E1');
+      expect(unityScreen(tester).destinationId, '101');
+      await close(tester);
+    });
+
+    testWidgets('TEMPORARY test start: hidden when the flag is false',
+        (tester) async {
+      final nav = cubit();
+      addTearDown(nav.close);
+      await routeTo(nav, 'room', '101');
+      await showTab(tester, nav, allowTestStartNode: false);
+
+      await tester.tap(find.text(chooseEntranceLabel));
+      await tester.pumpAndSettle();
+      expect(find.text('Main Entrance'), findsOneWidget);
+      expect(find.text(testStartNodeLabel), findsNothing);
+    });
+
+    testWidgets('TEMPORARY test start: list, search by id, opens from node',
+        (tester) async {
+      final nav = cubit();
+      addTearDown(nav.close);
+      await routeTo(nav, 'room', '201');
+      await showTab(tester, nav, allowTestStartNode: true);
+
+      await tester.tap(find.text(chooseEntranceLabel));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(testStartNodeLabel));
+      await tester.pumpAndSettle();
+
+      // Floor 1 and the destination's floor 2.
+      for (final t in ['Corner (…X1)', 'Hall (…H1)', 'Hall 2 (…H2)']) {
+        expect(find.text(t), findsOneWidget);
+      }
+
+      // Name first: "Stairs A", not the label "Stairs"; label search works.
+      await tester.enterText(find.byType(TextField), 'stairs');
+      await tester.pumpAndSettle();
+      expect(find.text('Stairs A (…S1)'), findsOneWidget);
+      expect(find.text('Stairs A (…S2)'), findsOneWidget);
+      expect(find.text('Stairs (…S1)'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), 'r201');
+      await tester.pumpAndSettle();
+      expect(find.text('Room 201 (…R201)'), findsOneWidget);
+      expect(find.text('Corner (…X1)'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), 'X1');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Corner (…X1)'));
+      await tester.pumpAndSettle();
+
+      expect(unityScreen(tester).startTestNodeId, 'X1');
+      expect(unityScreen(tester).startEntranceNodeId, isNull);
+      expect(unityScreen(tester).destinationId, '201');
+      await close(tester);
+    });
+
+    testWidgets('no linked entrance: says so, opens nothing', (tester) async {
+      final nav = cubit();
+      addTearDown(nav.close);
+      await routeTo(nav, 'room', '101');
+      await showTab(tester, nav,
+          loadIndoor: (_) async => qrBuilding(entranceActive: false));
+
+      await tester.tap(find.text(chooseEntranceLabel));
+      await tester.pumpAndSettle();
+
+      expect(find.text(noEntranceLinkedMessage), findsOneWidget);
+      expect(find.byType(UnityArScreen), findsNothing);
+    });
+
+    testWidgets('the indoor map fails to load: says so', (tester) async {
+      final nav = cubit();
+      addTearDown(nav.close);
+      await routeTo(nav, 'room', '101');
+      await showTab(tester, nav,
+          loadIndoor: (_) async => throw Exception('offline'));
+
+      await tester.tap(find.text(chooseEntranceLabel));
+      await tester.pumpAndSettle();
+
+      expect(find.text(IndoorNavigationRepository.connectionErrorMessage),
+          findsOneWidget);
+      expect(find.byType(UnityArScreen), findsNothing);
+    });
+
+    testWidgets('without Unity neither start opens anything', (tester) async {
+      unityInstalled(false);
+      final nav = cubit();
+      addTearDown(nav.close);
+      await routeTo(nav, 'room', '7');
+      await showTab(tester, nav);
+
+      for (final label in [scanEntranceQrLabel, chooseEntranceLabel]) {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+        expect(find.text(indoorArNotInBuildMessage), findsWidgets);
+        expect(find.byType(UnityArScreen), findsNothing);
+      }
+    });
+
+    testWidgets('no outdoor AR or debug test route on the tab',
+        (tester) async {
+      final nav = cubit();
+      addTearDown(nav.close);
+      await routeTo(nav, 'room', '7');
+      await showTab(tester, nav);
+
+      expect(find.text('Start AR Navigation'), findsNothing);
+      expect(find.text('Open AR Compass'), findsNothing);
+      expect(find.text('AR test route'), findsNothing);
+    });
+  });
+
+  testWidgets('the outdoor route panel has no AR button', (tester) async {
+    final nav = cubit();
+    addTearDown(nav.close);
+    await routeTo(nav, 'room', '7');
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: RouteInfoPanel(state: nav.state, onStart: () {}, onClear: () {}),
+      ),
+    ));
+
+    expect(find.text('Start Navigation'), findsOneWidget);
+    expect(find.text('AR Navigation'), findsNothing);
+    expect(find.byIcon(Icons.view_in_ar), findsNothing);
+  });
+}
+
+// ── The indoor AR destination search, without a database ──
+
+class SearchBuildings implements BuildingRepository {
+  @override
+  Future<List<BuildingModel>> getBuildings({bool forceRefresh = false}) async =>
+      const [hall];
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class SearchRooms implements RoomRepository {
+  @override
+  Future<List<RoomModel>> searchRooms(String query) async =>
+      'room 301'.contains(query.toLowerCase())
+          ? const [RoomModel(id: 7, buildingId: buildingId, roomName: 'Room 301')]
+          : const [];
+  @override
+  Future<Set<int>> inactiveRoomIds() async => const {};
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class SearchFacilities implements FacilityRepository {
+  @override
+  Future<List<Map<String, dynamic>>> getAllFacilityRows() async => const [
+        {
+          'id': 9,
+          'building_id': buildingId,
+          'roomname': 'Clinic',
+          'buildings': {'id': buildingId, 'name': 'Annex Hall'},
+        },
+      ];
+  @override
+  Future<Set<int>> inactiveFacilityIds() async => const {};
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class SearchIndoor implements IndoorNavigationRepository {
+  @override
+  Future<List<IndoorNodeModel>> searchNodes(String query) async => const [];
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

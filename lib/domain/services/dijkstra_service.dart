@@ -35,7 +35,8 @@ enum DijkstraTies {
   /// Whatever the priority queue pops first (outdoor and indoor paths).
   queue,
 
-  /// The node reached first (AR network).
+  /// The node reached first (was the AR network's rule; no caller in the
+  /// app now that outdoor AR is removed).
   firstReached,
 
   /// The node earlier in the node list (indoor floor sweep).
@@ -57,7 +58,7 @@ class DijkstraSearch {
 }
 
 /// The app's one Dijkstra ([search]) and the graphs built for it: the campus
-/// graph (outdoor + indoor) here, the AR network in `ar_network_routing.dart`.
+/// graph (outdoor + indoor).
 class DijkstraService {
   DijkstraService._();
 
@@ -200,11 +201,32 @@ class DijkstraService {
 
   // ───────────────────────── Indoor ─────────────────────────
 
+  /// The routing weight of indoor edge [e] between [a] and [b], in pixels.
+  /// A measured edge ([IndoorEdgeModel.realLengthM]) weighs its real length
+  /// converted to pixels at [metersPerPixel], so it compares fairly with the
+  /// pixel weights of unmeasured edges. Without [metersPerPixel], or when the
+  /// edge isn't measured, the stored weight (if > 0), else the pixel gap.
+  static double indoorEdgeWeight(
+    IndoorEdgeModel e,
+    IndoorNodeModel a,
+    IndoorNodeModel b, {
+    double? metersPerPixel,
+  }) {
+    final real = e.realLengthM;
+    if (real != null && metersPerPixel != null && metersPerPixel > 0) {
+      return real / metersPerPixel;
+    }
+    return e.weight > 0 ? e.weight : (a.position - b.position).distance;
+  }
+
+  /// [metersPerPixel] is the floor's scale; with it, measured edges route by
+  /// their real length (see [indoorEdgeWeight]).
   static PathResult? findIndoorPath({
     required String startNodeId,
     required String endNodeId,
     required List<IndoorNodeModel> nodes,
     required List<IndoorEdgeModel> edges,
+    double? metersPerPixel,
   }) {
     final nodeById = {for (final n in nodes) n.id: n};
     if (!nodeById.containsKey(startNodeId) ||
@@ -212,7 +234,8 @@ class DijkstraService {
       return null;
     }
 
-    final adjacency = _buildIndoorAdjacency(edges, nodeById);
+    final adjacency =
+        _buildIndoorAdjacency(edges, nodeById, metersPerPixel: metersPerPixel);
     final path = _pathToNearest(startNodeId, {endNodeId}, adjacency);
     if (path == null) return null;
 
@@ -230,17 +253,20 @@ class DijkstraService {
   /// Sweeps a whole floor from [fromId]: the distance and predecessor of
   /// every node, so the caller can pick the nearest of several destination
   /// nodes. A node that can't be reached has an infinite distance. Null when
-  /// [fromId] isn't on the floor or no edge is usable.
+  /// [fromId] isn't on the floor or no edge is usable. [metersPerPixel] is
+  /// the floor's scale; with it, measured edges route by their real length.
   static ({Map<String, double> dist, Map<String, String?> prev})?
       indoorDistances({
     required List<IndoorNodeModel> nodes,
     required List<IndoorEdgeModel> edges,
     required String fromId,
+    double? metersPerPixel,
   }) {
     final nodeById = {for (final n in nodes) n.id: n};
     if (!nodeById.containsKey(fromId)) return null;
 
-    final adjacency = _buildIndoorAdjacency(edges, nodeById);
+    final adjacency =
+        _buildIndoorAdjacency(edges, nodeById, metersPerPixel: metersPerPixel);
     if (adjacency.isEmpty) return null;
 
     final found = search(
@@ -261,8 +287,9 @@ class DijkstraService {
 
   static Map<String, List<GraphEdge>> _buildIndoorAdjacency(
     List<IndoorEdgeModel> edges,
-    Map<String, IndoorNodeModel> nodeById,
-  ) {
+    Map<String, IndoorNodeModel> nodeById, {
+    double? metersPerPixel,
+  }) {
     final adjacency = <String, List<GraphEdge>>{};
     void add(String from, String to, double w) {
       adjacency.putIfAbsent(from, () => []).add(GraphEdge(to, w));
@@ -275,9 +302,7 @@ class DijkstraService {
       if (a == null || b == null) continue;
       if (a.isNavigable == false || b.isNavigable == false) continue;
       if (!a.isActive || !b.isActive) continue;
-      final w = e.weight > 0
-          ? e.weight
-          : (a.position - b.position).distance;
+      final w = indoorEdgeWeight(e, a, b, metersPerPixel: metersPerPixel);
       add(e.fromNode, e.toNode, w);
       if (e.isTwoWay) add(e.toNode, e.fromNode, w);
     }

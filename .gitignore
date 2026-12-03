@@ -45,5 +45,16 @@ app.*.map.json
 /android/app/release
 /android/build/
 
+# Unity export (android/unityLibrary) build outputs. The il2cpp task writes
+# libil2cpp.so into src/main/jniLibs and symbols/ during each Gradle build.
+/android/unityLibrary/build/
+/android/unityLibrary/.gradle/
+/android/unityLibrary/.cxx/
+/android/unityLibrary/src/main/jniLibs/*/libil2cpp.so
+/android/unityLibrary/symbols/*/libil2cpp.so
+/android/unityLibrary/xrmanifest.androidlib/build/
+
 # Local --dart-define values (keys)
 dart_defines.json
+# Widget Preview related
+.widget_preview/

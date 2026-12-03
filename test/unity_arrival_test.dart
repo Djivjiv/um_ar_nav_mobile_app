@@ -5,16 +5,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:latlong2/latlong.dart';
 import 'package:um_ar_mobile_app/data/repositories/feedback_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/outdoor_navigation_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/survey_repository.dart';
+import 'package:um_ar_mobile_app/domain/models/ar_messages.dart';
 import 'package:um_ar_mobile_app/presentation/bloc/auth/auth_cubit.dart';
 import 'package:um_ar_mobile_app/presentation/screens/ar/unity_ar_screen.dart';
 import 'package:um_ar_mobile_app/presentation/widgets/feedback_comment_card.dart';
 import 'package:um_ar_mobile_app/services/unity_bridge_service.dart';
 
 import 'support/feedback_fakes.dart';
+import 'support/unity_fakes.dart' show qrBuilding;
 import 'support/visitor_fakes.dart';
 
 /// Stands in for the native Unity player, which isn't in this repo.
@@ -33,14 +34,17 @@ class FakeUnity implements UnityBridgeService {
   @override
   Future<bool> isAvailable() async => available;
   @override
-  Future<bool> startOutdoorNavigation(Map<String, dynamic> data) async {
+  Future<bool> startIndoorNavigation(Map<String, dynamic> data) async {
     starts++;
     return true;
   }
 
+  /// Indoor routes sent to Unity.
+  final indoorRoutes = <ARIndoorRouteMessage>[];
+
   @override
-  Future<bool> startIndoorNavigation(Map<String, dynamic> data) async {
-    starts++;
+  Future<bool> sendIndoorRoute(ARIndoorRouteMessage route) async {
+    indoorRoutes.add(route);
     return true;
   }
 
@@ -97,12 +101,11 @@ void main() {
               MaterialPageRoute<void>(
                 builder: (_) => UnityArScreen(
                   bridge: unity,
-                  routePoints: const [
-                    LatLng(7.066, 125.594),
-                    LatLng(7.067, 125.595),
-                  ],
-                  buildingId: '1',
+                  buildingId: '5',
                   destinationName: 'Library',
+                  destinationType: 'room',
+                  destinationId: '101',
+                  loadIndoor: (_) async => qrBuilding(),
                 ),
               ),
             ),
@@ -133,6 +136,9 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text(openUnity));
+    await tester.pumpAndSettle();
+    // Indoor AR arrives only after the entrance QR code started the route.
+    unity.emit({'event': 'qr_scanned', 'value': 'UM_AR://5/entrance/E1'});
     await tester.pumpAndSettle();
   }
 
@@ -233,13 +239,15 @@ void main() {
   });
 
   group('with Unity unavailable', () {
-    testWidgets('no trip starts and the fallback is offered', (tester) async {
+    testWidgets('no trip starts, and it says Unity is missing', (tester) async {
       final unity = FakeUnity(available: false);
       await pumpTrip(tester, unity);
 
       expect(unity.starts, 0);
+      expect(unity.indoorRoutes, isEmpty);
       expect(trips.rows, isEmpty);
-      expect(find.text('Continue in Camera AR'), findsOneWidget);
+      expect(find.text(unityUnavailableMessage), findsOneWidget);
+      expect(find.text('Continue in Camera AR'), findsNothing);
     });
 
     testWidgets('an arrival event does nothing', (tester) async {

@@ -69,11 +69,13 @@ List<BuildingEntrance> buildingEntrances({
     }
   }
 
+  // The indoor node's own name first, so entrances that share an entrance
+  // label ("Entrance") can be told apart in the lists.
   String nameFor(OutdoorNodeModel? o, IndoorNodeModel? n) =>
+      cleanText(n?.name) ??
       cleanText(o?.entranceLabel) ??
       cleanText(n?.entranceLabel) ??
       cleanText(o?.name) ??
-      cleanText(n?.name) ??
       'Entrance';
 
   final entrances = <BuildingEntrance>[];

@@ -15,7 +15,6 @@ import 'data/repositories/facility_repository.dart';
 import 'data/repositories/feedback_repository.dart';
 import 'data/repositories/floor_plan_repository.dart';
 import 'data/repositories/indoor_navigation_repository.dart';
-import 'data/repositories/outdoor_ar_repository.dart';
 import 'data/repositories/outdoor_navigation_repository.dart';
 import 'data/repositories/room_repository.dart';
 import 'data/repositories/survey_repository.dart';
@@ -63,7 +62,6 @@ Future<void> main() async {
       floorPlans: FloorPlanRepository(),
       indoor: IndoorNavigationRepository(),
       outdoor: OutdoorNavigationRepository(),
-      outdoorAr: OutdoorArRepository(),
       about: AboutRepository(),
       survey: SurveyRepository(),
     )..start();
@@ -94,8 +92,6 @@ class UmArNavApp extends StatelessWidget {
             create: (_) => s?.floorPlans ?? FloorPlanRepository()),
         RepositoryProvider(
             create: (_) => s?.outdoor ?? OutdoorNavigationRepository()),
-        RepositoryProvider(
-            create: (_) => s?.outdoorAr ?? OutdoorArRepository()),
         RepositoryProvider(
             create: (_) => s?.indoor ?? IndoorNavigationRepository()),
         RepositoryProvider(create: (_) => s?.survey ?? SurveyRepository()),

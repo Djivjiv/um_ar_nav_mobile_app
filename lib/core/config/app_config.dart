@@ -7,6 +7,11 @@ const bool kBlockScreenCapture = false;
 /// Debug builds only.
 const bool kDevCoordinateTools = kDebugMode;
 
+/// TEMPORARY indoor AR testing: "Test: start from any node" in the
+/// "Choose my entrance" sheet. Debug builds only; set to `false` to hide it
+/// in debug builds too.
+const bool kAllowTestStartNode = kDebugMode;
+
 class AppConfig {
   AppConfig._();
 

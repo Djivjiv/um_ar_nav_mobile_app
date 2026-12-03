@@ -33,10 +33,6 @@ import '../../widgets/navigation_path_painter.dart';
 import '../../widgets/route_info_panel.dart';
 import '../../widgets/route_start_picker.dart';
 import '../../widgets/um_map_widget.dart';
-import '../../../services/ar_permissions.dart';
-import '../../../services/unity_bridge_service.dart';
-import '../ar/ar_navigation_screen.dart';
-import '../ar/unity_ar_screen.dart';
 import '../navigation/multi_phase_nav_screen.dart';
 import 'search_destination_page.dart';
 
@@ -193,52 +189,6 @@ class _MapScreenState extends State<MapScreen> {
     Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<void>(
         builder: (_) => MultiPhaseNavScreen(navigationRoute: route),
-      ),
-    );
-  }
-
-  Future<void> _onStartARNavigation(OutdoorNavState navState) async {
-    if (!navState.hasRoute || navState.path.length < 2) return;
-    final fromName =
-        navState.from?.label ?? _selectedFrom?['name'] as String? ?? 'Start';
-    final toName = navState.to?.label ??
-        _selectedTo?['name'] as String? ??
-        'Destination';
-    final destBuildingId =
-        _selectedTo != null ? _buildingIdFor(_selectedTo!) : null;
-    final buildingId = destBuildingId?.toString();
-    final useUnity = await UnityBridgeService.instance.isAvailable();
-    if (!mounted) return;
-    // Unity never opens without camera and location.
-    if (useUnity && !await ensureArPermissions(context)) return;
-    if (!mounted) return;
-
-    Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<void>(
-        builder: (_) => useUnity
-            ? UnityArScreen(
-                routePoints: navState.path,
-                buildingId: buildingId ?? '',
-                destinationName: toName,
-                fromName: fromName,
-                distanceMeters: navState.distanceMeters,
-                destinationLatLng: navState.path.last,
-                destinationType: _selectedTo?['type']?.toString(),
-                destinationId: _selectedTo?['id']?.toString(),
-                routeNodeIds: navState.pathNodeIds,
-              )
-            : ARNavigationScreen(
-                routePoints: navState.path,
-                fromName: fromName,
-                toName: toName,
-                distanceMeters: navState.distanceMeters,
-                destinationLatLng: navState.path.last,
-                routeNodeIds: navState.pathNodeIds,
-                destinationBuildingId: destBuildingId,
-                // Room / facility destinations get their own info card.
-                destinationType: _selectedTo?['type']?.toString(),
-                destinationId: _selectedTo?['id']?.toString(),
-              ),
       ),
     );
   }
@@ -1498,7 +1448,6 @@ class _MapScreenState extends State<MapScreen> {
                     ? RouteInfoPanel(
                         state: navState,
                         onStart: () => _onStartNavigation(navState),
-                        onARNavigation: () => _onStartARNavigation(navState),
                         onClear: () =>
                             context.read<OutdoorNavCubit>().clearRoute(),
                       )

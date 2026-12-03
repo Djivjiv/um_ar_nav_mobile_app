@@ -157,8 +157,7 @@ class SnapResult {
   });
 }
 
-/// Densifies an arbitrary polyline with points every [spacingMeters] — the
-/// AR fallback when the AR path network has no path for the trip.
+/// Densifies an arbitrary polyline with points every [spacingMeters].
 DenseRoute densifyPolyline(
   List<LatLng> points, {
   double spacingMeters = ArNavConfig.fallbackPointSpacingMeters,

@@ -42,3 +42,5 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/
+    # Measured staircase shapes for indoor AR (stairs_catalog.dart).
+    - assets/stairs/

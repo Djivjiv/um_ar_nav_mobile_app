@@ -40,6 +40,16 @@ String _atLandmark(String step, String? landmark) {
 String changeFloorStep(String transport, int? floor) =>
     'Take the $transport to Floor ${floor ?? ''}'.trim();
 
+/// The last 2D step on the start floor of a two-floor trip, in place of
+/// "You have arrived!": "Take the stairs up to Floor 2". The way (up /
+/// down) is left out when either floor is unknown or they are equal.
+String takeTransportStep(String transport, {int? fromFloor, int? toFloor}) {
+  final way = fromFloor == null || toFloor == null || fromFloor == toFloor
+      ? ''
+      : (toFloor > fromFloor ? ' up' : ' down');
+  return 'Take the $transport$way to Floor ${toFloor ?? ''}'.trim();
+}
+
 /// The closing step of the trip.
 String arrivalStep(String? place) =>
     place == null || place.trim().isEmpty

@@ -39,6 +39,13 @@
 --                            total_steps = turn-by-turn steps of the planned
 --                            route (outdoor + indoor)
 --                            Only meaningful when off_route_tracked = true.
+--                            mode 'ar' (indoor AR, Unity): no GPS on the
+--                            route indoors, so an off-route event is the
+--                            remaining distance Unity reports growing more
+--                            than 4 m above the closest so far (2 m
+--                            hysteresis); a reroute is a new entrance (QR
+--                            or chosen) mid-trip. total_steps uses the 2D
+--                            indoor step rule, from the start entrance.
 -- ============================================================================
 
 -- ---------------------------------------------------------------------------

@@ -1,6 +1,7 @@
-/// Tunable values for the outdoor location-based AR overlay
-/// (`ARNavigationScreen`). Kept in one place so they can be adjusted after
-/// on-campus testing without hunting through the screen code.
+/// Tunable navigation values: GPS snapping, off-route detection and arrival
+/// radius for 2D routing (the GPS-based outdoor AR screen that first used
+/// them was removed). Kept in one place so they can be adjusted after
+/// on-campus testing.
 class ArNavConfig {
   ArNavConfig._();
 
@@ -27,13 +28,8 @@ class ArNavConfig {
   /// detection or the navigation error count.
   static const double offRouteMaxAccuracyMeters = 30;
 
-  /// Fill-in spacing for the fallback path (the outdoor route's own points),
-  /// used when the AR path network has no path for the trip.
+  /// Fill-in spacing when a route polyline is densified.
   static const double fallbackPointSpacingMeters = 6;
-
-  /// The AR network route starts at the AR node nearest the outdoor route's
-  /// start — but only if one is this close; otherwise the fallback is used.
-  static const double arNetworkMaxStartDistanceMeters = 40;
 
   /// Snapping prefers the part of the route near the previous snap
   /// (`[prev - back, prev + ahead]` metres along the route) so it does not
@@ -65,4 +61,20 @@ class ArNavConfig {
 
   /// Used when `buildings.ar_emoji` is missing.
   static const String defaultEmoji = '📍';
+
+  // ── Indoor AR (Unity) ──
+
+  /// `arriveRadiusMeters` in the `indoor_route` message: Unity reports
+  /// `arrived` within this distance of the room.
+  static const double indoorArrivalRadiusMeters = 3.0;
+
+  /// Indoor AR off-route event: Unity's remaining distance has grown this
+  /// far above the closest the user has been to the room. Indoors there is
+  /// no GPS position on the route, so this stands in for the 2D
+  /// distance-from-route check.
+  static const double indoorOffRouteMeters = 4;
+
+  /// Back on route once the remaining distance is within
+  /// `indoorOffRouteMeters - indoorOffRouteHysteresisMeters` of the closest.
+  static const double indoorOffRouteHysteresisMeters = 2;
 }

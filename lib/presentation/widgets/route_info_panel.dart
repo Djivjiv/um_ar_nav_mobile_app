@@ -4,18 +4,19 @@ import '../../core/constants/app_colors.dart';
 import '../bloc/navigation/outdoor_nav_cubit.dart';
 
 /// White card shown above the bottom nav when a route is active.
+///
+/// No AR button: GPS-based outdoor AR was removed. Indoor AR starts from the
+/// AR tab with the entrance QR code.
 class RouteInfoPanel extends StatelessWidget {
   final OutdoorNavState state;
   final VoidCallback onStart;
   final VoidCallback onClear;
-  final VoidCallback? onARNavigation;
 
   const RouteInfoPanel({
     super.key,
     required this.state,
     required this.onStart,
     required this.onClear,
-    this.onARNavigation,
   });
 
   @override
@@ -81,23 +82,6 @@ class RouteInfoPanel extends StatelessWidget {
                     fontWeight: FontWeight.bold)),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primaryMaroon,
-              minimumSize: const Size(double.infinity, 48),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-            ),
-          ),
-          const SizedBox(height: 8),
-          ElevatedButton.icon(
-            onPressed:
-                state.hasRoute ? (onARNavigation ?? () {}) : null,
-            icon: const Icon(Icons.view_in_ar,
-                color: AppColors.primaryMaroon),
-            label: const Text('AR Navigation',
-                style: TextStyle(
-                    color: AppColors.primaryMaroon,
-                    fontWeight: FontWeight.bold)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.accentGold,
               minimumSize: const Size(double.infinity, 48),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12)),

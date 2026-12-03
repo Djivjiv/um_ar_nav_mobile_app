@@ -14,7 +14,13 @@ class IndoorNavCubit extends Cubit<IndoorNavState> {
 
   IndoorNavCubit(this._repo) : super(const IndoorNavState.initial());
 
-  Future<void> loadFloor(String floorPlanId) async {
+  /// The loaded floor's scale, so measured edges route by real length.
+  double? _metersPerPixel;
+
+  /// [metersPerPixel] is the floor's `effectiveMetersPerPixel`; without it,
+  /// routing ignores measured edge lengths and uses pixel weights.
+  Future<void> loadFloor(String floorPlanId, {double? metersPerPixel}) async {
+    _metersPerPixel = metersPerPixel;
     emit(state.copyWith(
       status: IndoorNavStatus.loading,
       floorPlanId: floorPlanId,
@@ -60,6 +66,7 @@ class IndoorNavCubit extends Cubit<IndoorNavState> {
       endNodeId: to.id,
       nodes: state.nodes,
       edges: state.edges,
+      metersPerPixel: _metersPerPixel,
     );
     if (result == null || result.points.length < 2) {
       emit(state.copyWith(

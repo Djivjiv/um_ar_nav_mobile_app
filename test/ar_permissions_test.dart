@@ -222,12 +222,19 @@ void main() {
 
     Future<void> startAr(WidgetTester tester) async {
       final nav = OutdoorNavCubit(TwoNodes());
+      // Indoor AR needs a room or facility destination.
       await nav.findRouteBetween(
-          fromNodeId: 'a', toNodeId: 'b', fromName: 'Gate', toName: 'Hall');
+          fromNodeId: 'a',
+          toNodeId: 'b',
+          fromName: 'Gate',
+          toName: 'Room 301',
+          toType: 'room',
+          toId: '7',
+          toBuildingId: 5);
       addTearDown(nav.close);
       await tester.pumpWidget(BlocProvider.value(
           value: nav, child: const MaterialApp(home: ArScreen())));
-      await tester.tap(find.text('Start AR Navigation'));
+      await tester.tap(find.text(scanEntranceQrLabel));
       await tester.pumpAndSettle();
     }
 

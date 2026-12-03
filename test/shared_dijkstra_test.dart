@@ -4,10 +4,8 @@ import 'package:collection/collection.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:um_ar_mobile_app/data/models/indoor_edge_model.dart';
 import 'package:um_ar_mobile_app/data/models/indoor_node_model.dart';
-import 'package:um_ar_mobile_app/data/models/outdoor_ar_network_model.dart';
 import 'package:um_ar_mobile_app/data/models/outdoor_edge_model.dart';
 import 'package:um_ar_mobile_app/data/models/outdoor_node_model.dart';
-import 'package:um_ar_mobile_app/domain/services/ar_network_routing.dart';
 import 'package:um_ar_mobile_app/domain/services/dijkstra_service.dart';
 
 // ── The three implementations the app had before they were merged, kept
@@ -51,44 +49,6 @@ List<String>? legacyQueue(
     }
   }
   return null;
-}
-
-/// Was the loop in `shortestArPath` (AR network).
-({List<String> nodeIds, double meters})? legacyArScan(String fromId,
-    Set<String> targetIds, Map<String, List<LegacyEdge>> adjacency) {
-  final dist = <String, double>{fromId: 0};
-  final prev = <String, String>{};
-  final done = <String>{};
-  while (true) {
-    String? current;
-    var best = double.infinity;
-    dist.forEach((id, d) {
-      if (!done.contains(id) && d < best) {
-        best = d;
-        current = id;
-      }
-    });
-    final cur = current;
-    if (cur == null) return null;
-    if (targetIds.contains(cur)) {
-      final path = <String>[cur];
-      var step = cur;
-      while (prev.containsKey(step)) {
-        step = prev[step]!;
-        path.insert(0, step);
-      }
-      return (nodeIds: path, meters: best);
-    }
-    done.add(cur);
-    for (final edge in adjacency[cur] ?? const <LegacyEdge>[]) {
-      if (done.contains(edge.to)) continue;
-      final nd = best + edge.w;
-      if (nd < (dist[edge.to] ?? double.infinity)) {
-        dist[edge.to] = nd;
-        prev[edge.to] = cur;
-      }
-    }
-  }
 }
 
 /// Was the loop in `_MultiPhaseNavScreenState._indoorDijkstra` (floor sweep).
@@ -201,21 +161,6 @@ class TestGraph {
           ),
       ];
 
-  Map<String, OutdoorArNodeModel> get arNodes => {
-        for (final (i, id) in ids.indexed)
-          id: OutdoorArNodeModel(id: id, lat: 7 + i / 1000, lng: 125),
-      };
-
-  List<OutdoorArEdgeModel> get arEdges => [
-        for (final (i, e) in edges.indexed)
-          OutdoorArEdgeModel(
-            id: 'e$i',
-            fromNode: e.a,
-            toNode: e.b,
-            weightM: e.w,
-            isActive: e.active,
-          ),
-      ];
 }
 
 /// Enough graphs to meet plenty of equal-cost routes, always the same ones.
@@ -400,23 +345,6 @@ void main() {
       }
     });
 
-    test('AR: shortestArPath', () {
-      final r = Random(6);
-      for (var i = 0; i < graphCount; i++) {
-        final g = TestGraph.random(r, allTwoWay: true);
-        final targets = g.ids.skip(1).take(2).toSet();
-        final found = shortestArPath(
-          nodes: g.arNodes,
-          edges: g.arEdges,
-          fromId: g.ids.first,
-          targetIds: targets,
-        );
-        final legacy =
-            legacyArScan(g.ids.first, targets, g.adjacency(skipLoops: true));
-        expect(found?.nodeIds, legacy?.nodeIds);
-        expect(found?.meters, legacy?.meters);
-      }
-    });
   });
 
   test('all the callers agree on the cost of the same graph', () {
@@ -457,15 +385,8 @@ void main() {
           nodes: g.indoorNodes,
           edges: g.indoorEdges,
         )?.nodeIds);
-        final ar = shortestArPath(
-          nodes: g.arNodes,
-          edges: g.arEdges,
-          fromId: start,
-          targetIds: {end},
-        );
 
         expect(indoor, outdoor);
-        expect(ar?.meters ?? double.infinity, outdoor);
         expect(swept?.dist[end] ?? double.infinity, outdoor);
       }
     }

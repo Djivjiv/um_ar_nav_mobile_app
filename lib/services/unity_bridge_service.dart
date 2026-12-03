@@ -14,8 +14,7 @@ import '../domain/models/ar_messages.dart';
 /// and an [EventChannel] (Unity → Flutter). The native side lives at
 /// `android/app/src/main/kotlin/.../UnityBridge.kt`.
 ///
-/// Messages to the running player ([sendRoute], [sendIndoorRoute], [clear],
-/// [realign]) go through `UnitySendMessage`; Unity's replies (`ready`,
+/// Messages to the running player ([sendIndoorRoute], [clear], [realign]) go through `UnitySendMessage`; Unity's replies (`ready`,
 /// `status`, `arrived`, `qr_scanned`) arrive on [events]. See
 /// `ar_messages.dart` for the JSON.
 ///
@@ -63,14 +62,13 @@ class UnityBridgeService {
     }
   }
 
-  /// Opens the Unity player for outdoor guidance. `routeData` (from
-  /// `ARRouteMessage.toJson()`) also rides along in the launch intent; the
-  /// route itself is sent with [sendRoute] once Unity reports `ready`.
-  Future<bool> startOutdoorNavigation(Map<String, dynamic> routeData) =>
-      _invoke('startOutdoorNavigation', routeData);
-
-  /// Opens the Unity player for indoor guidance; see
-  /// [startOutdoorNavigation]. `indoorData` is `ARIndoorRouteMessage.toJson()`.
+  /// Opens the Unity player for indoor guidance. [indoorData] rides along in
+  /// the launch intent (`routeData`), which Unity does not read; the
+  /// `indoor_route` itself is sent with [sendIndoorRoute] after the entrance
+  /// QR code is checked, and again on every `ready`.
+  ///
+  /// There is no outdoor start: GPS-based outdoor AR was removed, so nothing
+  /// calls the native `startOutdoorNavigation` any more.
   Future<bool> startIndoorNavigation(Map<String, dynamic> indoorData) =>
       _invoke('startIndoorNavigation', indoorData);
 
@@ -80,8 +78,6 @@ class UnityBridgeService {
   /// Sends [message] to the running player. False when Unity isn't there.
   Future<bool> send(AROutgoingMessage message) =>
       _invoke('sendToUnity', message.toJsonString());
-
-  Future<bool> sendRoute(ARRouteMessage route) => send(route);
 
   Future<bool> sendIndoorRoute(ARIndoorRouteMessage route) => send(route);
 

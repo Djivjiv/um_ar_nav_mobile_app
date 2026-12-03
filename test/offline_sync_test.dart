@@ -17,7 +17,6 @@ import 'package:um_ar_mobile_app/data/repositories/building_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/facility_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/floor_plan_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/indoor_navigation_repository.dart';
-import 'package:um_ar_mobile_app/data/repositories/outdoor_ar_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/outdoor_navigation_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/room_repository.dart';
 import 'package:um_ar_mobile_app/data/repositories/survey_repository.dart';
@@ -43,14 +42,6 @@ class FakeOutdoor implements OutdoorNavigationRepository {
     if (failing) throw StateError('no graph');
   }
 
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class FakeAr implements OutdoorArRepository {
-  @override
-  Future<ArNetwork> getNetwork({bool forceRefresh = false}) async =>
-      const ArNetwork(nodes: [], edges: []);
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -157,7 +148,6 @@ void main() {
       floorPlans: none,
       indoor: FakeIndoor(),
       outdoor: outdoor,
-      outdoorAr: FakeAr(),
       about: FakeAbout(),
       survey: FakeSurvey(),
       client: SupabaseClient('http://127.0.0.1:${rest.port}', 'test-key'),

@@ -38,4 +38,11 @@ if (File(unityLibraryDir, "build.gradle").exists() ||
 ) {
     include(":unityLibrary")
     project(":unityLibrary").projectDir = unityLibraryDir
+    // unityLibrary/build.gradle depends on this nested module (Unity's XR
+    // manifest fragment), as Unity's own exported settings.gradle includes it.
+    if (File(unityLibraryDir, "xrmanifest.androidlib/build.gradle").exists()) {
+        include(":unityLibrary:xrmanifest.androidlib")
+        project(":unityLibrary:xrmanifest.androidlib").projectDir =
+            File(unityLibraryDir, "xrmanifest.androidlib")
+    }
 }

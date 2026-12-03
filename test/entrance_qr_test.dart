@@ -202,4 +202,96 @@ void main() {
       expect(r.problem, qrNoTransportMessage);
     });
   });
+
+  group('indoor_route fields for Unity', () {
+    test('xm / ym: metres at each floor scale, stairs lined up', () {
+      // Floor 1: 0.04 m/px. Floor 2 has no scale, so the 0.05 default.
+      final route =
+          plan('UM_AR://5/entrance/E1', id: '201', name: 'Room 201').route!;
+      final s1 = route.nodes.firstWhere((n) => n.id == 'S1');
+      final s2 = route.nodes.firstWhere((n) => n.id == 'S2');
+      for (final n in route.nodes) {
+        if (n.floor == 1) {
+          expect(n.xm, closeTo(n.x * 0.04, 1e-9), reason: n.id);
+          expect(n.ym, closeTo(n.y * 0.04, 1e-9), reason: n.id);
+        } else {
+          // Floor 2 is shifted so its stairs sit on floor 1's, and keeps
+          // its own scale from there.
+          const mpp = FloorPlanModel.defaultMetersPerPixel;
+          expect(n.xm, closeTo(s1.xm + (n.x - s2.x) * mpp, 1e-9), reason: n.id);
+          expect(n.ym, closeTo(s1.ym + (n.y - s2.y) * mpp, 1e-9), reason: n.id);
+        }
+      }
+      expect(s2.xm, closeTo(s1.xm, 1e-9));
+      expect(s2.ym, closeTo(s1.ym, 1e-9));
+      final h1 = route.nodes.firstWhere((n) => n.id == 'H1');
+      expect(h1.x, 100);
+      expect(h1.xm, closeTo(4.0, 1e-9));
+      final r201 = route.nodes.firstWhere((n) => n.id == 'R201');
+      // S1 is at 8 m; R201 is 100 px left and 100 px down of S2 at 0.05.
+      expect(r201.xm, closeTo(3.0, 1e-9));
+      expect(r201.ym, closeTo(5.0, 1e-9));
+      // x and y stay in pixels.
+      expect(r201.x, 100);
+      expect(r201.y, 100);
+    });
+
+    test('destinationName and a 3 m arrival radius', () {
+      final route = plan('UM_AR://5/entrance/E1').route!;
+      expect(route.destinationName, 'Room 101');
+      expect(route.arriveRadiusMeters, 3.0);
+      final json = route.toJson();
+      expect(json['destinationName'], 'Room 101');
+      expect(json['arriveRadiusMeters'], 3.0);
+      expect((json['nodes'] as List).first,
+          containsPair('xm', 0.0));
+    });
+  });
+
+  group('choosing an entrance instead of scanning', () {
+    test('lists only the linked entrances of the building', () {
+      final entrances = linkedEntrances(qrBuilding(), qrBuildingId);
+      expect([for (final e in entrances) e.name], ['Main Entrance']);
+      expect(entrances.single.indoorNode!.id, 'E1');
+    });
+
+    test('an inactive entrance is not offered', () {
+      expect(
+          linkedEntrances(qrBuilding(entranceActive: false), qrBuildingId),
+          isEmpty);
+    });
+
+    test('another building has none here', () {
+      expect(linkedEntrances(qrBuilding(), 9), isEmpty);
+    });
+
+    test('gives exactly the route the entrance QR code gives', () {
+      for (final (id, name) in [('101', 'Room 101'), ('201', 'Room 201')]) {
+        final chosen = planChosenEntranceIndoorRoute(
+          buildingId: qrBuildingId,
+          entranceNodeId: 'E1',
+          data: qrBuilding(),
+          destinationType: 'room',
+          destinationId: id,
+          destinationName: name,
+        );
+        final scanned = plan('UM_AR://5/entrance/E1', id: id, name: name);
+        expect(chosen.route!.toJson(), scanned.route!.toJson());
+        expect(chosen.entrance!.name, scanned.entrance!.name);
+      }
+    });
+
+    test('a node that is not an entrance is refused the same way', () {
+      final r = planChosenEntranceIndoorRoute(
+        buildingId: qrBuildingId,
+        entranceNodeId: 'X1',
+        data: qrBuilding(),
+        destinationType: 'room',
+        destinationId: '101',
+        destinationName: 'Room 101',
+      );
+      expect(r.route, isNull);
+      expect(r.problem, qrNotEntranceMessage);
+    });
+  });
 }

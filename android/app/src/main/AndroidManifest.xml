@@ -40,27 +40,10 @@
             android:name="flutterEmbedding"
             android:value="2" />
 
-        <!-- Unity AR player activity. Launched explicitly (not via
-             intent-filter) from UnityBridge.kt once app code calls
-             startOutdoorNavigation / startIndoorNavigation. The
-             com.unity3d.player.UnityPlayerActivity class does not exist
-             yet — it ships inside Unity's exported Android Library (.aar).
-             This entry is inert until that .aar is added under
-             android/unityLibrary and wired into android/app/build.gradle;
-             Unity's own exported manifest fragment is typically merged in
-             automatically at that point too, so reconcile/drop this entry
-             then if Gradle's manifest merger flags a conflict. -->
-        <activity
-            android:name="com.unity3d.player.UnityPlayerActivity"
-            android:label="AR Navigation"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:screenOrientation="fullSensor"
-            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density"
-            android:hardwareAccelerated="true"
-            android:theme="@style/UnityThemeSelector">
-            <meta-data android:name="unityplayer.UnityActivity" android:value="true" />
-        </activity>
+        <!-- The Unity AR player (com.unity3d.player.UnityPlayerGameActivity)
+             is declared in android/unityLibrary/src/main/AndroidManifest.xml
+             and merged in from there. It runs in this app's process (no
+             android:process) and is started only by UnityBridge.kt. -->
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
