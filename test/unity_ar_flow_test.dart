@@ -221,7 +221,7 @@ void main() {
 
       expect(find.text('4m remaining'), findsOneWidget);
       expect(find.text(arrived), findsNothing);
-      expect(fake.stops, 0);
+      expect(fake.hides, 0);
     });
 
     testWidgets('a status without a distance changes nothing', (tester) async {
@@ -258,7 +258,7 @@ void main() {
       await unity(tester, fake, {'type': 'arrived'});
 
       expect(find.text(arrived), findsNothing);
-      expect(fake.stops, 0);
+      expect(fake.hides, 0);
       expect(trips.rows, isEmpty);
     });
 
@@ -273,7 +273,7 @@ void main() {
       expect(find.text('Room 101'), findsOneWidget);
       expect(trips.rows.last['row_type'], 'end');
       expect(trips.rows.last['completed'], isTrue);
-      expect(fake.stops, 1);
+      expect(fake.hides, 1);
     });
   });
 
@@ -383,6 +383,101 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(fake.sentTypes, ['realign']);
+  });
+
+  group('exit (Unity hidden, never destroyed)', () {
+    testWidgets('keeps the screen mounted and shows AR closed',
+        (tester) async {
+      final fake = FakeUnityBridge();
+      await open(tester, fake);
+      await scan(tester, fake);
+
+      await unity(tester, fake, {'type': 'exit'});
+
+      expect(find.byType(UnityArScreen), findsOneWidget);
+      expect(find.text(arClosedMessage), findsOneWidget);
+      expect(find.text('Reopen AR'), findsOneWidget);
+      expect(find.text('Back to route'), findsOneWidget);
+      expect(find.text('Route to Room 101'), findsOneWidget);
+      expect(fake.hides, 1);
+      expect(fake.stops, 0);
+      // The trip is still open: no end row.
+      expect(trips.rows.map((r) => r['row_type']), ['start']);
+    });
+
+    testWidgets('reopen launches Unity, then sends clear then indoor_route',
+        (tester) async {
+      final fake = FakeUnityBridge();
+      await open(tester, fake);
+      await scan(tester, fake);
+      final route = fake.sent.single;
+      await unity(tester, fake, {'type': 'exit'});
+      fake.log.clear();
+
+      await tester.tap(find.text('Reopen AR'));
+      await tester.pumpAndSettle();
+
+      expect(fake.log, ['launch', 'clear', 'indoor_route']);
+      // The same route as before the exit.
+      expect(fake.sent.last, route);
+      expect(find.text(arClosedMessage), findsNothing);
+      expect(find.text('Indoor AR guidance is on'), findsOneWidget);
+    });
+
+    testWidgets('the trip survives exit and reopen, then arrives once',
+        (tester) async {
+      final fake = FakeUnityBridge();
+      await open(tester, fake);
+      await scan(tester, fake);
+      await unity(tester, fake, {'type': 'exit'});
+      await tester.tap(find.text('Reopen AR'));
+      await tester.pumpAndSettle();
+
+      await unity(tester, fake, {'type': 'arrived'});
+
+      expect(find.text(arrived), findsOneWidget);
+      expect(trips.rows.map((r) => r['row_type']), ['start', 'end']);
+      expect(trips.rows.last['completed'], isTrue);
+      expect(trips.rows.last['reroute_count'], 0);
+    });
+
+    testWidgets('exit before the QR code: reopen just shows Unity again',
+        (tester) async {
+      final fake = FakeUnityBridge();
+      await open(tester, fake);
+      await unity(tester, fake, {'type': 'exit'});
+
+      await tester.tap(find.text('Reopen AR'));
+      await tester.pumpAndSettle();
+
+      expect(fake.launches, hasLength(2));
+      expect(fake.sent, isEmpty);
+      expect(find.text(scanEntranceQrMessage), findsOneWidget);
+    });
+
+    testWidgets('Back to route leaves AR: hidden, trip abandoned',
+        (tester) async {
+      final fake = FakeUnityBridge();
+      await open(tester, fake);
+      await scan(tester, fake);
+      await unity(tester, fake, {'type': 'exit'});
+
+      await tester.tap(find.text('Back to route'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(UnityArScreen), findsNothing);
+      expect(fake.stops, 0);
+      expect(trips.rows.last['row_type'], 'end');
+      expect(trips.rows.last['completed'], isFalse);
+    });
+
+    testWidgets('a Unity still alive from an earlier visit is cleared, and '
+        'a chosen entrance is sent without waiting for ready', (tester) async {
+      final fake = FakeUnityBridge(running: true);
+      await open(tester, fake, startEntranceNodeId: 'E1');
+
+      expect(fake.log, ['launch', 'clear', 'indoor_route']);
+    });
   });
 
   group('trip log (navigation_sessions)', () {
@@ -572,7 +667,7 @@ void main() {
       expect(find.text(arrived), findsOneWidget);
       expect(find.text(testTripNotLoggedMessage), findsOneWidget);
       expect(find.text('Return to Map'), findsOneWidget);
-      expect(fake.stops, greaterThan(0));
+      expect(fake.hides, greaterThan(0));
       // …with no survey prompt or comment card tied to a session row.
       expect(find.byType(ArrivalFeedback), findsNothing);
       expect(find.text('Rate your experience'), findsNothing);

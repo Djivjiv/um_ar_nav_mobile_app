@@ -67,15 +67,46 @@ void main() {
       expect(code, contains('result.error("UNITY_NOT_AVAILABLE", error, null)'));
     });
 
-    test('stopNavigation sends clear, then closes Unity', () {
+    test('stopNavigation sends clear, then hides Unity', () {
       final code = _code(_kotlin());
       expect(code, contains('CLEAR_MESSAGE = """{"type":"clear"}"""'));
       final stop = code.substring(code.indexOf('private fun stopUnity'),
-          code.indexOf('fun onUnityMessage'));
+          code.indexOf('private fun isUnityRunning'));
       final clear = stop.indexOf('sendToUnity(CLEAR_MESSAGE)');
-      final finish = stop.indexOf('.finish()');
+      final hide = stop.indexOf('hideUnity()');
       expect(clear, greaterThanOrEqualTo(0));
-      expect(finish, greaterThan(clear));
+      expect(hide, greaterThan(clear));
+    });
+
+    test('Unity is never finished or quit from the bridge', () {
+      final code = _code(_kotlin());
+      expect(code, isNot(contains('.finish()')));
+      expect(code, isNot(contains('finishAffinity')));
+    });
+
+    test('hideUnity moves the recorded Flutter task to the front', () {
+      final code = _code(_kotlin());
+      final attach = code.substring(
+          code.indexOf('fun attach('), code.indexOf('override fun onMethodCall'));
+      expect(attach, contains('flutterTaskId = activity.taskId'));
+      final hide = code.substring(code.indexOf('fun hideUnity()'),
+          code.indexOf('@JvmStatic'));
+      expect(hide, contains('appTasks'));
+      expect(hide, contains('.moveToFront()'));
+      expect(hide, contains('Log.d(TAG, "hideUnity'));
+      // Never by starting MainActivity (taskAffinity="") from Unity's task.
+      expect(hide, isNot(contains('startActivity')));
+      expect(code, contains('"hideUnity" ->'));
+      expect(code, contains('"isUnityRunning" ->'));
+    });
+
+    test("Unity's exit hides Unity natively and is forwarded as exit", () {
+      final code = _code(_kotlin());
+      expect(code, contains('EXIT_EVENT = "exit"'));
+      final body = code.substring(code.indexOf('fun onUnityMessage'));
+      expect(body,
+          contains('if (payload["event"] == EXIT_EVENT) mainHandler.post { hideUnity() }'));
+      expect(body, contains('mainHandler.post { emitEvent(payload) }'));
     });
 
     test('release shrinking keeps onUnityMessage', () {
@@ -181,11 +212,22 @@ void main() {
       expect(await UnityBridgeService.instance.clear(), isFalse);
     });
 
-    test('stopNavigation is one native call (clear + close are native)',
+    test('stopNavigation is one native call (clear + hide are native)',
         () async {
       native(unity: true);
       expect(await UnityBridgeService.instance.stopNavigation(), isTrue);
       expect(calls.single.method, 'stopNavigation');
+    });
+
+    test('hide and isRunning are native calls', () async {
+      native(unity: true);
+      expect(await UnityBridgeService.instance.hide(), isTrue);
+      expect(await UnityBridgeService.instance.isRunning(), isTrue);
+      expect([for (final c in calls) c.method], ['hideUnity', 'isUnityRunning']);
+    });
+
+    test('with no native bridge, isRunning is false', () async {
+      expect(await UnityBridgeService.instance.isRunning(), isFalse);
     });
   });
 }

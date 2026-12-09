@@ -9,8 +9,8 @@ import 'dart:convert';
 ///
 /// Unity → Flutter: Unity calls the static
 /// `com.example.um_ar_mobile_app.UnityBridge.onUnityMessage(json)`, one of
-/// `ready`, `status`, `arrived` or `qr_scanned` (plus `error` from the
-/// bridge itself).
+/// `ready`, `status`, `arrived`, `qr_scanned` or `exit` (plus `error` from
+/// the bridge itself).
 
 /// Contract for every message sent Flutter → Unity.
 abstract class AROutgoingMessage {
@@ -268,6 +268,12 @@ class ARQRScannedMessage extends ARIncomingMessage {
       ARQRScannedMessage(value: json['value']?.toString() ?? '');
 }
 
+/// The user pressed Unity's Exit button (or the Back key). The native
+/// bridge has already hidden Unity; it is not destroyed and keeps its route.
+class ARExitMessage extends ARIncomingMessage {
+  const ARExitMessage() : super('exit');
+}
+
 /// The Unity player, or the bridge to it, failed.
 class ARErrorMessage extends ARIncomingMessage {
   final String message;
@@ -291,6 +297,8 @@ ARIncomingMessage? parseARIncoming(Map<String, dynamic> json) {
       return ARArrivedMessage.fromJson(json);
     case 'qr_scanned':
       return ARQRScannedMessage.fromJson(json);
+    case 'exit':
+      return const ARExitMessage();
     case 'error':
       return ARErrorMessage.fromJson(json);
     default:

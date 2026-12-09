@@ -34,6 +34,9 @@ const String testTripNotLoggedMessage = 'Test trip: not logged.';
 const String unityUnavailableMessage =
     "Unity AR isn't available on this device yet.";
 
+/// Shown after Unity's Exit button (or Back key) hid the AR view.
+const String arClosedMessage = 'AR closed';
+
 /// Indoor AR rendered by a native Unity player. It talks to native code
 /// through [UnityBridgeService] (MethodChannel + EventChannel), not
 /// `flutter_unity_widget`.
@@ -49,6 +52,14 @@ const String unityUnavailableMessage =
 ///      once.
 /// 3. Every later `ready` (a restarted player) gets the route again.
 /// 4. Unity's `arrived` ends the trip.
+///
+/// Unity is never closed, only hidden behind the app: its Exit button sends
+/// `exit` (the native side brings the app to the front), and this screen
+/// stays open showing "AR closed" with the route, destination and trip kept.
+/// "Reopen AR" shows Unity again and resends `clear` + `indoor_route` at
+/// once, since a reopened player sends no new `ready`. Arrival and leaving
+/// this screen also just hide Unity. A Unity player still alive from an
+/// earlier visit is reused the same way (its old route is cleared first).
 ///
 /// Trip logging (`navigation_sessions`, mode `ar`) starts with the first
 /// accepted route: `from_node` is the start entrance's indoor node,
@@ -113,6 +124,9 @@ class _UnityArScreenState extends State<UnityArScreen> {
   /// Where Unity says the user arrived; null until then.
   String? _arrivedAt;
 
+  /// Unity's Exit hid the AR view; "Reopen AR" shows it again.
+  bool _exited = false;
+
   /// `navigation_sessions` logging; starts with the first accepted route.
   NavigationSessionLogger? _analytics;
 
@@ -157,17 +171,27 @@ class _UnityArScreenState extends State<UnityArScreen> {
     // Left without arriving → an "abandoned" end row (no-op if completed).
     _analytics?.abandon();
     _sub?.cancel();
-    if (_arrivedAt == null) unawaited(_bridge.stopNavigation());
+    // Hidden, never destroyed (arrival already hid it).
+    if (_arrivedAt == null) unawaited(_bridge.hide());
     super.dispose();
   }
 
   Future<void> _start() async {
     var ok = false;
+    var warm = false;
     if (await _bridge.isAvailable()) {
+      // A player hidden by an earlier visit comes back with no new `ready`.
+      warm = await _bridge.isRunning();
       // No route yet: it comes from the entrance.
       ok = await _bridge.startIndoorNavigation(const <String, dynamic>{});
     }
     if (!mounted) return;
+    if (ok && warm) {
+      _unityReady = true;
+      // The earlier visit's route is still in the scene.
+      await _bridge.clear();
+      if (!mounted) return;
+    }
     setState(() {
       _initializing = false;
       _unityStarted = ok;
@@ -192,6 +216,8 @@ class _UnityArScreenState extends State<UnityArScreen> {
         _onArrived(arrived);
       case final ARQRScannedMessage qr:
         unawaited(_onQrScanned(qr));
+      case ARExitMessage():
+        _onExit();
       case final ARErrorMessage error:
         _onError(error);
       case _:
@@ -206,6 +232,40 @@ class _UnityArScreenState extends State<UnityArScreen> {
     if (route == null || _arrivedAt != null) return;
     unawaited(_bridge.sendIndoorRoute(route));
   }
+
+  /// Unity's Exit: the native side already brought the app to the front
+  /// (hiding again here is a harmless backup). The screen stays open: route,
+  /// destination and trip are kept for "Reopen AR".
+  void _onExit() {
+    debugPrint('🎮 [UnityAR] AR exit received');
+    unawaited(_bridge.hide());
+    if (!mounted || !_unityStarted) return;
+    setState(() => _exited = true);
+  }
+
+  /// "Reopen AR": shows the hidden player again. It returns through
+  /// onNewIntent with no new `ready`, so the route goes now: `clear`, then
+  /// `indoor_route`. (If Android had closed it, its `ready` resends anyway.)
+  Future<void> _reopen() async {
+    debugPrint('🎮 [UnityAR] AR reopen');
+    final ok = await _bridge.startIndoorNavigation(const <String, dynamic>{});
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => _error = unityUnavailableMessage);
+      return;
+    }
+    setState(() => _exited = false);
+    final route = _route;
+    if (route == null || _arrivedAt != null) return;
+    await _bridge.clear();
+    if (!await _bridge.sendIndoorRoute(route)) {
+      debugPrint('🎮 [UnityAR] reopen: indoor_route not delivered yet');
+    }
+  }
+
+  /// "Back to route": leaves AR for the screen it was opened from, where the
+  /// destination is still chosen.
+  void _backToRoute() => Navigator.of(context).pop();
 
   /// The distance left, and off-route events: the remaining distance
   /// growing well above the closest the user has been.
@@ -244,7 +304,8 @@ class _UnityArScreenState extends State<UnityArScreen> {
   void _finish(String? destination) {
     if (!_hasTrip || _arrivedAt != null) return;
     _analytics?.complete();
-    unawaited(_bridge.stopNavigation());
+    // Hidden, not stopped: Unity keeps its state.
+    unawaited(_bridge.hide());
     if (!mounted) return;
     setState(() {
       _arrivedAt = (destination == null || destination.isEmpty)
@@ -516,6 +577,52 @@ class _UnityArScreenState extends State<UnityArScreen> {
     );
   }
 
+  /// After Unity's Exit: the trip is kept; reopen AR or go back.
+  Widget _buildClosedPanel() {
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.view_in_ar_outlined,
+              color: AppColors.accentGold, size: 56),
+          const SizedBox(height: 16),
+          const Text(arClosedMessage,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Text('Route to ${widget.destinationName}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70)),
+          const SizedBox(height: 24),
+          ElevatedButton.icon(
+            onPressed: () => unawaited(_reopen()),
+            icon: const Icon(Icons.view_in_ar, color: AppColors.primaryMaroon),
+            label: const Text('Reopen AR',
+                style: TextStyle(color: AppColors.primaryMaroon)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.accentGold,
+              minimumSize: const Size(220, 48),
+            ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton(
+            onPressed: _backToRoute,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.white,
+              side: const BorderSide(color: Colors.white54),
+              minimumSize: const Size(220, 48),
+            ),
+            child: const Text('Back to route'),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Unity is missing or failed; the user goes back.
   Widget _buildUnavailablePanel() {
     return Padding(
@@ -558,6 +665,8 @@ class _UnityArScreenState extends State<UnityArScreen> {
           ],
         ),
       );
+    } else if (_unityStarted && _error == null && _exited) {
+      body = Center(child: _buildClosedPanel());
     } else if (_unityStarted && _error == null) {
       body = Center(child: _buildGuidancePanel());
     } else {

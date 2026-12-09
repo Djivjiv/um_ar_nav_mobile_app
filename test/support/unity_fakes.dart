@@ -12,7 +12,8 @@ import 'package:um_ar_mobile_app/services/unity_bridge_service.dart';
 /// Stands in for the native bridge and the Unity player (not in this repo):
 /// records every message Flutter sends, and lets a test play Unity's side.
 class FakeUnityBridge implements UnityBridgeService {
-  FakeUnityBridge({this.available = true, this.delivers = true});
+  FakeUnityBridge(
+      {this.available = true, this.delivers = true, this.running = false});
 
   final bool available;
 
@@ -28,6 +29,16 @@ class FakeUnityBridge implements UnityBridgeService {
   final sent = <Map<String, dynamic>>[];
   int stops = 0;
 
+  /// `hide` calls: Unity sent behind the app, never destroyed.
+  int hides = 0;
+
+  /// The player already exists (hidden by an earlier visit), as
+  /// `isUnityRunning` answers.
+  bool running;
+
+  /// Launches and sends in order: `launch`, then each message's type.
+  final log = <String>[];
+
   List<String> get sentTypes => [for (final m in sent) m['type'] as String];
 
   /// Unity → Flutter, as `UnityBridge.onUnityMessage` forwards it.
@@ -41,6 +52,7 @@ class FakeUnityBridge implements UnityBridgeService {
   @override
   Future<bool> startIndoorNavigation(Map<String, dynamic> data) async {
     launches.add(data);
+    log.add('launch');
     return available;
   }
 
@@ -51,9 +63,19 @@ class FakeUnityBridge implements UnityBridgeService {
   }
 
   @override
+  Future<bool> hide() async {
+    hides++;
+    return true;
+  }
+
+  @override
+  Future<bool> isRunning() async => running;
+
+  @override
   Future<bool> send(AROutgoingMessage message) async {
     if (!delivers) return false;
     sent.add(jsonDecode(message.toJsonString()) as Map<String, dynamic>);
+    log.add(message.type);
     return true;
   }
 

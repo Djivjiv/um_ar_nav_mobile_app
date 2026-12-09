@@ -2,6 +2,7 @@ package com.example.um_ar_mobile_app
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -9,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -33,6 +35,12 @@ import java.lang.ref.WeakReference
  * `UnityPlayer.UnitySendMessage("FlutterBridge", "OnFlutterMessage", json)`.
  * Unity → Flutter: Unity calls the static [onUnityMessage] (keep rule in
  * proguard-rules.pro), which forwards to the event channel.
+ *
+ * The Unity player is never finished from here: Unity's Exit button
+ * (`exit`), `stopNavigation` and `hideUnity` all *hide* it by bringing
+ * Flutter's task back to the front ([hideUnity]). Unity keeps its state;
+ * `startIndoorNavigation` shows it again (singleTask → onNewIntent, so no
+ * new `ready`).
  */
 object UnityBridge : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
     private const val METHOD_CHANNEL = "com.um.arnav/unity"
@@ -43,6 +51,8 @@ object UnityBridge : MethodChannel.MethodCallHandler, EventChannel.StreamHandler
     private const val UNITY_METHOD = "OnFlutterMessage"
     private const val UNITY_NOT_AVAILABLE = "Unity not available"
     private const val CLEAR_MESSAGE = """{"type":"clear"}"""
+    private const val EXIT_EVENT = "exit"
+    private const val TAG = "UnityBridge"
 
     private const val CAMERA_REQUEST_CODE = 7301
 
@@ -50,8 +60,15 @@ object UnityBridge : MethodChannel.MethodCallHandler, EventChannel.StreamHandler
     private var eventSink: EventChannel.EventSink? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** The open Unity player, so [stopUnity] can close it. */
+    /** The Unity player while it exists, shown or hidden ([isUnityRunning]). */
     private var unityActivity: WeakReference<Activity>? = null
+
+    /**
+     * MainActivity's task, recorded in [attach]. MainActivity has
+     * `taskAffinity=""` and Unity is singleTask in the package's task, so they
+     * are two tasks; [hideUnity] brings this one to the front.
+     */
+    private var flutterTaskId: Int = -1
     private var tracking = false
 
     /** The Flutter call waiting for the camera permission dialog. */
@@ -60,6 +77,7 @@ object UnityBridge : MethodChannel.MethodCallHandler, EventChannel.StreamHandler
     /** Call from MainActivity.configureFlutterEngine(). */
     fun attach(activity: Activity, engine: FlutterEngine) {
         this.activity = activity
+        flutterTaskId = activity.taskId
         if (!tracking) {
             activity.application.registerActivityLifecycleCallbacks(UnityActivityTracker)
             tracking = true
@@ -76,6 +94,11 @@ object UnityBridge : MethodChannel.MethodCallHandler, EventChannel.StreamHandler
             "startOutdoorNavigation" -> launchUnity("start_outdoor", call.arguments, result)
             "startIndoorNavigation" -> launchUnity("start_indoor", call.arguments, result)
             "stopNavigation" -> stopUnity(result)
+            "hideUnity" -> {
+                hideUnity()
+                result.success(true)
+            }
+            "isUnityRunning" -> result.success(isUnityRunning())
             "sendToUnity" -> {
                 val json = call.arguments as? String
                 if (json == null) {
@@ -193,19 +216,53 @@ object UnityBridge : MethodChannel.MethodCallHandler, EventChannel.StreamHandler
         }
     }
 
-    /** Sends `clear`, then closes the Unity player if it is open. */
+    /** Sends `clear`, then hides the Unity player. It is never finished. */
     private fun stopUnity(result: MethodChannel.Result) {
         sendToUnity(CLEAR_MESSAGE)
-        unityActivity?.get()?.let { if (!it.isFinishing) it.finish() }
-        unityActivity = null
+        hideUnity()
         result.success(true)
+    }
+
+    /** The Unity player's activity exists (shown, or hidden behind Flutter). */
+    private fun isUnityRunning(): Boolean {
+        val unity = unityActivity?.get() ?: return false
+        return !unity.isFinishing && !unity.isDestroyed
+    }
+
+    /**
+     * Brings Flutter's task (recorded in [attach]) to the front with
+     * `ActivityManager.appTasks` + `moveToFront()`. Unity's task stays alive
+     * behind it. MainActivity is never started from Unity's task. Main
+     * thread only.
+     */
+    fun hideUnity() {
+        val act = activity
+        if (act == null) {
+            Log.d(TAG, "hideUnity: no MainActivity attached")
+            return
+        }
+        val taskId = if (act.taskId != -1) act.taskId else flutterTaskId
+        try {
+            val am = act.getSystemService(ActivityManager::class.java)
+            val task = am?.appTasks?.firstOrNull { it.taskInfo.taskId == taskId }
+            if (task == null) {
+                Log.d(TAG, "hideUnity: Flutter task $taskId not found in appTasks")
+                return
+            }
+            task.moveToFront()
+            Log.d(TAG, "hideUnity: moved Flutter task $taskId to front")
+        } catch (e: Exception) {
+            Log.d(TAG, "hideUnity failed: ${e.message}")
+        }
     }
 
     /**
      * Unity → Flutter. Unity calls this from its own thread, e.g.
      * `new AndroidJavaClass("com.example.um_ar_mobile_app.UnityBridge")
      * .CallStatic("onUnityMessage", json)`. The JSON's `type` becomes the
-     * event name; malformed JSON becomes an `error` event.
+     * event name; malformed JSON becomes an `error` event. Unity's `exit`
+     * (its Exit button or Back key) also hides Unity here, so the app comes
+     * to the front even if Flutter is slow to answer.
      */
     @JvmStatic
     fun onUnityMessage(json: String) {
@@ -215,6 +272,7 @@ object UnityBridge : MethodChannel.MethodCallHandler, EventChannel.StreamHandler
         } catch (e: Exception) {
             mapOf("event" to "error", "message" to "Malformed Unity message: $json")
         }
+        if (payload["event"] == EXIT_EVENT) mainHandler.post { hideUnity() }
         mainHandler.post { emitEvent(payload) }
     }
 

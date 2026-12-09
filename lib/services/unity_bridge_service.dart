@@ -15,7 +15,7 @@ import '../domain/models/ar_messages.dart';
 /// `android/app/src/main/kotlin/.../UnityBridge.kt`.
 ///
 /// Messages to the running player ([sendIndoorRoute], [clear], [realign]) go through `UnitySendMessage`; Unity's replies (`ready`,
-/// `status`, `arrived`, `qr_scanned`) arrive on [events]. See
+/// `status`, `arrived`, `qr_scanned`, `exit`) arrive on [events]. See
 /// `ar_messages.dart` for the JSON.
 ///
 /// Without a Unity player (android/unityLibrary is still empty)
@@ -33,7 +33,8 @@ class UnityBridgeService {
   Stream<Map<String, dynamic>>? _events;
 
   /// Broadcast stream of events the native/Unity side sends back, each a
-  /// `{'event': 'ready' | 'status' | 'arrived' | 'qr_scanned' | 'error',
+  /// `{'event': 'ready' | 'status' | 'arrived' | 'qr_scanned' | 'exit' |
+  /// 'error',
   /// ...payload}` map (see [parseARIncoming]).
   Stream<Map<String, dynamic>> get events =>
       _events ??= _eventChannel.receiveBroadcastStream().map(_asEventMap);
@@ -72,8 +73,29 @@ class UnityBridgeService {
   Future<bool> startIndoorNavigation(Map<String, dynamic> indoorData) =>
       _invoke('startIndoorNavigation', indoorData);
 
-  /// Sends `clear` to Unity, then closes the Unity player if it is open.
+  /// Sends `clear` to Unity, then hides the player (see [hide]). The player
+  /// is never closed.
   Future<bool> stopNavigation() => _invoke('stopNavigation', null);
+
+  /// Brings the Flutter app back to the front. The Unity player is hidden,
+  /// not destroyed: it keeps its state, and [startIndoorNavigation] shows it
+  /// again. Unity is singleTask, so it comes back through onNewIntent and
+  /// sends no new `ready`: send the route straight after reopening.
+  Future<bool> hide() => _invoke('hideUnity', null);
+
+  /// Whether the Unity player already exists (shown, or hidden behind the
+  /// app). Then [startIndoorNavigation] reopens it and no `ready` follows.
+  Future<bool> isRunning() async {
+    try {
+      return await _methodChannel.invokeMethod<bool>('isUnityRunning') ??
+          false;
+    } on PlatformException catch (e) {
+      debugPrint('🎮 [UnityBridge] isRunning failed: ${e.message}');
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 
   /// Sends [message] to the running player. False when Unity isn't there.
   Future<bool> send(AROutgoingMessage message) =>

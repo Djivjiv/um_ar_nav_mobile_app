@@ -48,11 +48,23 @@ class FakeUnity implements UnityBridgeService {
     return true;
   }
 
+  /// Unity is hidden, never stopped.
+  int hides = 0;
+
   @override
   Future<bool> stopNavigation() async {
     stops++;
     return true;
   }
+
+  @override
+  Future<bool> hide() async {
+    hides++;
+    return true;
+  }
+
+  @override
+  Future<bool> isRunning() async => false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -157,7 +169,8 @@ void main() {
       expect(find.text(arrived), findsOneWidget);
       expect(find.text('Library'), findsOneWidget);
       expect(find.byType(AlertDialog), findsNothing);
-      expect(unity.stops, 1);
+      expect(unity.hides, 1);
+      expect(unity.stops, 0);
     });
 
     testWidgets('someone without a SUS is asked for it, with the trip id',
@@ -207,7 +220,8 @@ void main() {
       expect(trips.rows.map((r) => r['row_type']), ['start', 'end']);
       expect(trips.rows.last['completed'], isTrue);
       expect(trips.rows.last['mode'], 'ar');
-      expect(unity.stops, 1);
+      expect(unity.hides, 1);
+      expect(unity.stops, 0);
     });
 
     testWidgets('leaving after arrival is not an abandoned trip',
@@ -221,10 +235,11 @@ void main() {
 
       expect(find.text('map'), findsOneWidget);
       expect(trips.rows.where((r) => r['row_type'] == 'end'), hasLength(1));
-      expect(unity.stops, 1);
+      expect(unity.hides, 1);
+      expect(unity.stops, 0);
     });
 
-    testWidgets('leaving before arrival still stops Unity and logs it',
+    testWidgets('leaving before arrival hides Unity (never stops it) and logs it',
         (tester) async {
       final unity = FakeUnity();
       await pumpTrip(tester, unity);
@@ -234,7 +249,8 @@ void main() {
 
       expect(trips.rows.last['row_type'], 'end');
       expect(trips.rows.last['completed'], isFalse);
-      expect(unity.stops, 1);
+      expect(unity.hides, 1);
+      expect(unity.stops, 0);
     });
   });
 

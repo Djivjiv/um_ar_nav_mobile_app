@@ -84,6 +84,13 @@ void main() {
       expect(qr.value, 'UM_AR://5/entrance/E1');
     });
 
+    test('exit parses, from Unity or as the bridge event', () {
+      expect(parseARIncomingMessage('{"type":"exit"}'), isA<ARExitMessage>());
+      expect(parseARIncoming({'event': 'exit', 'type': 'exit'}),
+          isA<ARExitMessage>());
+      expect(const ARExitMessage().type, 'exit');
+    });
+
     test('the bridge event name works as the type too', () {
       expect(parseARIncoming({'event': 'error', 'message': 'x'}),
           isA<ARErrorMessage>());
